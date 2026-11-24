@@ -46,8 +46,46 @@ double object_light_value(const qobj *o)
 	return 0;
 }
 
+static double anim_time;
+void objects_set_time(double t) { anim_time = t; }
+
+int objects_from_level(void)
+{
+	int i, start = -1;
+	memset(Objects, 0, sizeof(Objects));
+	for (i = 0; i < Game.num_objects; i++) {
+		const qlevobj *lo = &Game.objects[i];
+		int k;
+		if (lo->type == OBJ_PLAYER_T) {	/* player starts: the first (id 0) is where a game begins */
+			if (lo->id == 0 && start < 0) {
+				k = obj_create(OBJ_CAMERA, lo->segnum, lo->pos, &lo->orient, lo->size);
+				start = k;
+			}
+			continue;
+		}
+		if (lo->render_type == RT_NONE || (lo->model < 0 && lo->vclip < 0)) continue;
+		k = obj_create(OBJ_LEVEL, lo->segnum, lo->pos, &lo->orient, lo->size);
+		if (k < 0) break;
+		Objects[k].model = lo->model; Objects[k].vclip = lo->vclip; Objects[k].level_type = lo->type;
+	}
+	return start;
+}
+
 void render_object(sw_view *vw, const qobj *o, double light)
 {
+	if (o->type == OBJ_LEVEL) {
+		if (o->model >= 0) draw_polygon_model(vw, o->model, o->pos, &o->orient, light);
+		else if (o->vclip >= 0 && o->vclip < VCLIP_MAXNUM && Pig.vclips[o->vclip].num_frames > 0) {	/* looping blob */
+			const qvclip *vc = &Pig.vclips[o->vclip];
+			int f = vc->frame_time > 0 ? (int)(anim_time / vc->frame_time) % vc->num_frames : 0;
+			const qbitmap *bm = pig_bitmap(vc->frames[f]);
+			if (bm) {
+				if (bm->w > bm->h) sw_blob_view(vw, sw_to_view(vw, o->pos), o->size, o->size * bm->h / bm->w, bm);
+				else sw_blob_view(vw, sw_to_view(vw, o->pos), o->size * bm->w / bm->h, o->size, bm);
+			}
+		}
+		return;
+	}
 	if (o->type == OBJ_PLAYER) draw_polygon_model(vw, o->model, o->pos, &o->orient, light);
 	else if (o->type == OBJ_FIREBALL) {	/* draw_vclip_object -> draw_object_blob */
 		const qvclip *vc = &Pig.vclips[o->vclip];

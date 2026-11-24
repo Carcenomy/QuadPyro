@@ -1,12 +1,12 @@
 /* QuadPyro stand-in viewer (GDI, any PC).
    quadpyro [-hog path] [-pig path] [-level N] [-size WxH] [-view NAME] [-dump file.bmp]
             [-play DIR [-every N]] [-dt SECONDS] [-cockpit full|none] [-quirk] [-nocull]
-   -view: out, lookback, planet, high, tunnel (fixed cameras; -dump renders one and exits).
+   -view: out, lookback, planet, high, tunnel, level (fixed cameras; -dump renders one and exits).
    -play DIR: runs the end-level sequence on the fixed time step (-dt, default 1/30 s) and writes
    every Nth frame to DIR\seq_NNNNN.bmp, then exits; seq.log there lists time and state per frame.
    -quirk: copy the original's software-renderer quirks (terrain light averaging, every-other-vertex
    dynamic light). Keys: P plays the sequence in real time, arrows turn, W/S/A/D/R/F move, Q/E roll,
-   1-5 fixed views, X toggles the destroyed exit, C toggles the cockpit, F12 dumps, Esc quits. */
+   1-6 fixed views, X toggles the destroyed exit, C toggles the cockpit, F12 dumps, Esc quits. */
 #include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,7 +27,7 @@ static vec3 cam_pos;
 static mat3 cam_orient;
 static int view_mode;	/* 0 exterior, 1 mine, 2 sequence */
 static int playing;
-static const char *view_names[] = { "out", "lookback", "planet", "high", "tunnel" };
+static const char *view_names[] = { "out", "lookback", "planet", "high", "tunnel", "level" };
 static char status[256];
 
 static void set_view(int v)
@@ -40,7 +40,15 @@ static void set_view(int v)
 	case 2: cam_pos = vscale_add(sc.mine_side_exit_point, up, 30.0); f = vsub(sc.satellite_pos, cam_pos); view_mode = 0; break;
 	case 3: cam_pos = vscale_add(vscale_add(sc.mine_side_exit_point, out, -100.0), up, 400.0); f = vsub(vscale_add(sc.mine_side_exit_point, out, 250.0), cam_pos); view_mode = 0; break;
 	case 4: cam_pos = vscale_add(sc.mine_exit_point, out, -60.0); f = out; up = sc.mine_exit_orient.uvec; view_mode = 1; break;
+	case 5: {	/* the level from the player start, with its robots, powerups and reactor */
+		int st = objects_from_level();
+		if (st >= 0) { cam_pos = Objects[st].pos; f = Objects[st].orient.fvec; up = Objects[st].orient.uvec; Objects[st].type = OBJ_NONE; }
+		else { cam_pos = sc.mine_exit_point; f = out; }
+		view_mode = 1;
+		break;
 	}
+	}
+	if (v == 4) objects_from_level();
 	cam_orient = vector_2_matrix(f, &up, NULL);
 }
 
@@ -58,6 +66,7 @@ static void render(void)
 	else {
 		qrender_opts ro;
 		int s = find_point_seg(cam_pos, sc.exit_seg);
+		objects_set_time(GetTickCount() / 1000.0);
 		ro.flash_scale = 1; ro.headlight = eopts.headlight; ro.light_quirk = eopts.light_quirk; ro.max_segs = 0;
 		sw_clear(&vw, 0);
 		if (s >= 0) render_mine(&vw, s, &ro);
@@ -98,7 +107,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 		case 'C': eopts.cockpit_mode = eopts.cockpit_mode == CM_FULL_COCKPIT ? CM_FULL_SCREEN : CM_FULL_COCKPIT; break;
 		case 'P': if (endseq_start(&sc)) { view_mode = 2; playing = 1; } break;
 		case VK_F12: sw_write_bmp(&vw, "quadpyro.bmp"); break;
-		default: if (wp >= '1' && wp <= '5') set_view((int)(wp - '1')); else return 0;
+		default: if (wp >= '1' && wp <= '6') set_view((int)(wp - '1')); else return 0;
 		}
 		render();
 		SetWindowTextA(h, status);
@@ -187,7 +196,7 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "-view") && i + 1 < argc) {
 			int k;
 			++i;
-			for (k = 0; k < 5; k++) if (!_stricmp(argv[i], view_names[k])) v = k;
+			for (k = 0; k < 6; k++) if (!_stricmp(argv[i], view_names[k])) v = k;
 		}
 	}
 	if (every < 1) every = 1;
@@ -196,6 +205,7 @@ int main(int argc, char **argv)
 	if (!pal_load()) return 1;
 	sprintf(rdl, "level%02d.rdl", level);
 	if (!mine_load(rdl)) { fprintf(stderr, "cannot load %s\n", rdl); return 1; }
+	if (!game_load(rdl)) fprintf(stderr, "warning: %s game data did not load cleanly (see quadpyro.log)\n", rdl);
 	if (!scene_load(&sc, level, &opts)) { fprintf(stderr, "cannot load the exit scene (see quadpyro.log)\n"); return 1; }
 	sw_init(&vw, w, h);
 	if (playdir) return play_to_dir(playdir, every, dt);

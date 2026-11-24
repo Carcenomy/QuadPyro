@@ -108,6 +108,40 @@ extern const ubyte Side_to_verts[6][4];	/* MAIN/MGLOBAL.C (plain, unencrypted va
 #define WBACK 4
 #define WFRONT 5
 int mine_load(const char *rdlname);
+
+/* ---- game data (MAIN/GAMESAVE.C load_game_data, read_object) ---- */
+#define OBJ_FIREBALL_T 1
+#define OBJ_ROBOT 2
+#define OBJ_HOSTAGE 3
+#define OBJ_PLAYER_T 4
+#define OBJ_POWERUP 7
+#define OBJ_CNTRLCEN 9
+#define RT_NONE 0
+#define RT_POLYOBJ 1
+#define RT_HOSTAGE 4
+#define RT_POWERUP 5
+#define WALL_NORMAL 0
+#define WALL_BLASTABLE 1
+#define WALL_DOOR 2
+#define WALL_ILLUSION 3
+#define WALL_OPEN 4
+#define WALL_CLOSED 5
+typedef struct {
+	int type, id, control_type, movement_type, render_type, flags, segnum;
+	vec3 pos;
+	mat3 orient;
+	double size;
+	int model;		/* RT_POLYOBJ */
+	int vclip;		/* RT_POWERUP, RT_HOSTAGE, ... */
+} qlevobj;
+typedef struct { int segnum, sidenum, linked_wall, type, flags, state, trigger, clip_num, keys; double hps; } qwall;
+typedef struct {
+	int num_objects, num_walls, num_triggers;
+	qlevobj *objects;
+	qwall *walls;
+} qgamedata;
+extern qgamedata Game;
+int game_load(const char *rdlname);
 vec3 segment_center(int seg);
 vec3 side_center(int seg, int side);
 mat3 segment_orient(int seg);		/* extract_orient_from_segment */

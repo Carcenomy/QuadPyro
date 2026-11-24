@@ -374,6 +374,75 @@ int mine_load(const char *rdlname)
 	return 1;
 }
 
+/* ---- game data ---- */
+qgamedata Game;
+
+int game_load(const char *rdlname)
+{
+	int size, g, p, i, ver, obj_off, obj_n, walls_off, walls_n, walls_sz, trig_n;
+	ubyte *d = hog_load(rdlname, &size);
+	if (!d) return 0;
+	g = rd_i32(d + 12);
+	if (rd_u16(d + g) != 0x6705) { qp_log("game %s: bad signature\n", rdlname); free(d); return 0; }
+	ver = rd_u16(d + g + 2);
+	p = g + 8 + 15;	/* signature, version, sizeof, mine_filename[15] */
+	/* level, player off/sizeof, objects off/n/sizeof, walls off/n/sizeof, doors, triggers, links, control, matcen */
+	obj_off = rd_i32(d + p + 12); obj_n = rd_i32(d + p + 16);
+	walls_off = rd_i32(d + p + 24); walls_n = rd_i32(d + p + 28); walls_sz = rd_i32(d + p + 32);
+	trig_n = rd_i32(d + p + 52);
+	Game.num_objects = obj_n; Game.num_walls = walls_n; Game.num_triggers = trig_n;
+	Game.objects = (qlevobj *)qp_alloc((obj_n + 1) * sizeof(qlevobj));
+	Game.walls = (qwall *)qp_alloc((walls_n + 1) * sizeof(qwall));
+	for (p = obj_off, i = 0; i < obj_n; i++) {	/* read_object */
+		qlevobj *o = &Game.objects[i];
+		o->type = d[p]; o->id = d[p + 1]; o->control_type = d[p + 2]; o->movement_type = d[p + 3];
+		o->render_type = d[p + 4]; o->flags = d[p + 5]; o->segnum = rd_s16(d + p + 6);
+		o->pos = rd_vec(d + p + 8);
+		o->orient.rvec = rd_vec(d + p + 20); o->orient.uvec = rd_vec(d + p + 32); o->orient.fvec = rd_vec(d + p + 44);
+		o->size = FIX2D(rd_i32(d + p + 56));
+		p += 56 + 4 + 4 + 12 + 3;	/* size, shields, last_pos, contains type/id/count */
+		o->model = o->vclip = -1;
+		switch (o->movement_type) {
+		case 1: p += 12 * 2 + 4 * 3 + 12 * 2 + 2 + 2; break;	/* MT_PHYSICS */
+		case 3: p += 12; break;					/* MT_SPINNING */
+		case 0: break;
+		default: qp_log("game %s: object %d movement type %d unknown\n", rdlname, i, o->movement_type); free(d); return 0;
+		}
+		switch (o->control_type) {
+		case 1: p += 1 + 11 + 2 * 6; break;			/* CT_AI: behavior, flags[MAX_AI_FLAGS 11], 6 shorts */
+		case 2: p += 4 + 4 + 2; break;				/* CT_EXPLOSION */
+		case 9: p += 2 + 2 + 4; break;				/* CT_WEAPON */
+		case 14: p += 4; break;					/* CT_LIGHT */
+		case 13: if (ver >= 25) p += 4; break;			/* CT_POWERUP count */
+		case 0: case 4: case 5: case 12: case 16: break;	/* CT_NONE, FLYING, SLEW, DEBRIS, CNTRLCEN */
+		default: qp_log("game %s: object %d control type %d unknown\n", rdlname, i, o->control_type); free(d); return 0;
+		}
+		switch (o->render_type) {
+		case 0: case 3: break;					/* RT_NONE, RT_LASER */
+		case 1: case 6:						/* RT_POLYOBJ, RT_MORPH */
+			o->model = rd_i32(d + p);
+			p += 4 + 10 * 6 + 4 + 4;			/* model, anim_angles[10], subobj_flags, tmap_override */
+			break;
+		case 2: case 4: case 5: case 7:			/* vclip types */
+			o->vclip = rd_i32(d + p);
+			p += 4 + 4 + 1;
+			break;
+		default: qp_log("game %s: object %d render type %d unknown\n", rdlname, i, o->render_type); free(d); return 0;
+		}
+	}
+	if (p != walls_off) qp_log("game %s: WARNING objects end at %d, walls start at %d\n", rdlname, p, walls_off);
+	for (i = 0; i < walls_n; i++) {	/* struct wall, 24 bytes (version >= 20) */
+		const ubyte *w = d + walls_off + i * walls_sz;
+		qwall *x = &Game.walls[i];
+		x->segnum = rd_i32(w); x->sidenum = rd_i32(w + 4); x->hps = FIX2D(rd_i32(w + 8)); x->linked_wall = rd_i32(w + 12);
+		x->type = w[16]; x->flags = w[17]; x->state = w[18]; x->trigger = (signed char)w[19]; x->clip_num = (signed char)w[20]; x->keys = w[21];
+	}
+	qp_log("game %s: version %d, %d objects (end %s), %d walls, %d triggers\n", rdlname, ver, obj_n,
+		p == walls_off ? "matches walls offset" : "MISMATCH", walls_n, trig_n);
+	free(d);
+	return p == walls_off;
+}
+
 vec3 side_center(int seg, int side)
 {
 	const qsegment *sg = &Mine.segments[seg];

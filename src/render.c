@@ -46,7 +46,30 @@ const qbitmap *side_bitmap(int t1, int t2, qbitmap *tmp)
 	return tmp;
 }
 
-static int side_is_solid(const qsegment *sg, int s) { return sg->children[s] == -1 || sg->sides[s].wall_num != -1; }
+/* WALL.C wall_is_doorway, simplified: is the side drawn, and can the render list look past it?
+   Without game data (Game.num_walls == 0) every wall is treated as solid. */
+static int wall_type(const qsegment *sg, int s)
+{
+	int w = sg->sides[s].wall_num;
+	return (w >= 0 && w < Game.num_walls) ? Game.walls[w].type : (w >= 0 ? WALL_CLOSED : -1);
+}
+static int side_is_solid(const qsegment *sg, int s)	/* drawn */
+{
+	int t;
+	if (sg->children[s] == -1) return 1;
+	t = wall_type(sg, s);
+	return t >= 0 && t != WALL_OPEN;
+}
+static int side_passable(const qsegment *sg, int s)	/* render past */
+{
+	int t = wall_type(sg, s);
+	qbitmap tmp;
+	const qbitmap *bm;
+	if (sg->children[s] < 0) return 0;
+	if (t < 0 || t == WALL_OPEN || t == WALL_ILLUSION) return 1;
+	bm = side_bitmap(sg->sides[s].tmap_num, sg->sides[s].tmap_num2, &tmp);	/* grates and windows */
+	return bm && (bm->flags & (BM_FLAG_TRANSPARENT | BM_FLAG_SUPER_TRANSPARENT));
+}
 
 /* can the viewer see through this side? It must face the eye and not lie wholly outside the window */
 static int portal_visible(const sw_view *vw, int seg, int s)
@@ -81,7 +104,7 @@ static void build_segment_list(const sw_view *vw, int start, int max)
 		const qsegment *sg = &Mine.segments[seg];
 		for (s = 0; s < 6 && N_render_segs < max; s++) {
 			int c = sg->children[s];
-			if (c < 0 || visited[c] || side_is_solid(sg, s)) continue;
+			if (c < 0 || visited[c] || !side_passable(sg, s)) continue;
 			if (!portal_visible(vw, seg, s)) continue;
 			visited[c] = 1;
 			Render_list[N_render_segs++] = c;
