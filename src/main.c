@@ -48,8 +48,8 @@ static void render(void)
 {
 	if (view_mode == 2) {
 		endseq_render(&vw, &sc, &opts, &eopts);
-		sprintf(status, "QuadPyro  t=%.2f %s  polys %d drawn %d  segs %d  pixels %d", endseq_time(), endseq_state_name(),
-			vw.polys, vw.polys_drawn, N_render_segs, vw.pixels);
+		sprintf(status, "QuadPyro  t=%.2f %-10s polys %3d drawn %3d segs %2d pixels %6d | tex polys %3d verts %4d texels %6.0f lit-varied %3d",
+			endseq_time(), endseq_state_name(), vw.polys, vw.polys_drawn, N_render_segs, vw.pixels, vw.tpolys, vw.tverts, vw.tex_needed, vw.tvaried);
 		return;
 	}
 	sw_set_window(&vw, 0, 0, vw.w, vw.h);

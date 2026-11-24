@@ -18,6 +18,12 @@ typedef struct {
 	double near_z;
 	/* stats for the current frame */
 	int polys, polys_drawn, pixels;
+	/* NV1 workload counters (raw): textured polygons drawn, their vertices, texels they would need
+	   (per polygon: screen bounding area, capped at the texture size), and how many have light
+	   varying by more than one fade level across the face (the NV1 cannot light per vertex in
+	   hardware on Wub, so those need light baked into the texture) */
+	int tpolys, tverts, tvaried;
+	double tex_needed;
 } sw_view;
 
 typedef struct { vec3 p; double u, v, l; } sw_vert;	/* world-space vertex; u, v in texture widths; l 0..1 */

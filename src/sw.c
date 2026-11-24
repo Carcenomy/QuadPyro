@@ -35,6 +35,7 @@ void sw_set_camera(sw_view *vw, vec3 pos, const mat3 *orient, double zoom)
 	vw->sx = vw->vw * 0.5 * wx * zoom;
 	vw->sy = vw->vh * 0.5 * wy * zoom;
 	vw->polys = vw->polys_drawn = vw->pixels = 0;
+	vw->tpolys = vw->tverts = vw->tvaried = 0; vw->tex_needed = 0;
 }
 
 void sw_clear(sw_view *vw, unsigned rgb)
@@ -147,6 +148,22 @@ static void draw_view(sw_view *vw, const sw_vert *v, int n, const qbitmap *bm, i
 	}
 	vw->polys_drawn++;
 	if (bm && (bm->flags & BM_FLAG_NO_LIGHTING)) lit = 0;
+	if (bm) {	/* NV1 workload counters */
+		double x0 = 1e30, x1 = -1e30, y0 = 1e30, y1 = -1e30, lmin = 1e30, lmax = -1e30, area;
+		for (i = 0; i < m; i++) {
+			if (s[i].x < x0) x0 = s[i].x; if (s[i].x > x1) x1 = s[i].x;
+			if (s[i].y < y0) y0 = s[i].y; if (s[i].y > y1) y1 = s[i].y;
+			if (s[i].l < lmin) lmin = s[i].l; if (s[i].l > lmax) lmax = s[i].l;
+		}
+		if (x0 < vw->vx) x0 = vw->vx; if (x1 > vw->vx + vw->vw) x1 = vw->vx + vw->vw;
+		if (y0 < vw->vy) y0 = vw->vy; if (y1 > vw->vy + vw->vh) y1 = vw->vy + vw->vh;
+		area = (x1 > x0 && y1 > y0) ? (x1 - x0) * (y1 - y0) : 0;
+		if (area > 0) {
+			vw->tpolys++; vw->tverts += m;
+			vw->tex_needed += area < bm->w * bm->h ? area : bm->w * bm->h;
+			if (lit && (int)(lmax * 32) != (int)(lmin * 32)) vw->tvaried++;
+		}
+	}
 	raster(vw, s, m, bm, lit, colour);
 }
 

@@ -1,33 +1,74 @@
-# QuadPyro plan (2026-11-25)
+# QuadPyro plan and status
 
-## The scene (MAIN/ENDLEVEL.C states)
-1. EL_FLYTHROUGH: auto-flight out through level 1's exit tunnel (mine segments).
-2. EL_LOOKBACK / EL_OUTSIDE / EL_STOPPED / EL_PANNING / EL_CHASING: outside. Stars, planet
-   billboard, terrain, exit structure (model 41 -> 42 when the mine blows), ship (43), explosions.
+## Status (2026-11-25, overnight)
+- Loaders (C, VC6) verified against the user's data: HOG, .txb, palette/fade table, IFF PBM, PIG
+  tables + bitmaps + vclips + cockpits, compiled mine (ends exactly at the game data offset),
+  polygon models. Formats: docs/formats.md.
+- Stand-in (GDI, any PC): `tools\build.bat` -> `out\quadpyro.exe`. The whole level 1 end sequence
+  runs from the original logic (MAIN/ENDLEVEL.C port) on a fixed time step: 22.7 s, flythrough ->
+  lookback -> outside -> stopped -> panning -> chasing, with the full cockpit in the tunnel,
+  letterbox after, tunnel/wall explosions with dynamic light, the mine blast, the exit model
+  switching to its destroyed version, the chase to the station.
+  - `quadpyro.exe -play DIR [-every N] [-dt S] [-size WxH]` writes frames + DIR\seq.log.
+  - `quadpyro.exe` (window): P plays in real time; 1-5 fixed views; WASD/RF/arrows/QE fly.
+  - `-quirk` turns on the original's software-renderer quirks (off by default, see below).
+- Not yet: sound/music, the station model (STATION_ENABLED is off in the original too), robots and
+  doors (game data section not loaded), the NV1 backend.
 
-## How each part maps to the NV1 (costs from notes/nv1-notes.md, measured on Wub)
-- Terrain: 16x16 height map, 15x15 cells; a 4x4 cell block maps the 64x64 texture exactly once,
-  so one quadratic QTex patch per block (~16 patches). Lighting is static (TERRAIN.C
-  build_light_table): bake lit textures per block at load, with mips for distance. Upload is the
-  cost: 4096 texels x 0.16 us = 0.65 ms per full-size patch. Camera flies low: near-plane
-  splitting (NVMath_SubdivideQSurf, SDK 3DVIEW sample).
-- Tunnel: segment sides are quads with per-corner uv/light; most map one 64x64 texture once.
-  Static light again -> per-side baked textures cached in RAM, mips by screen size; the CPU only
-  streams per frame (Duke's killer was per-frame baking on top of streaming). Overlay textures
-  (tmap_num2) composited once at load (cf. MAIN/TEXMERGE.C).
-- Models: faces are polygons with arbitrary uvs into a bitmap, so each face gets its own baked
-  pow2 texture (static, cached). Triangles draw as quads with a doubled corner; 5+ gons split into
-  quads; adjacent triangle pairs may merge to cut the per-patch fixed cost (~4-8 us BTex).
-- Stars: points. Planet: one billboard quad. Explosions: sprite quads (vclips).
-- No Z-buffer: painter's order. Terrain back-to-front by block, models by SORTNORM BSP as the
-  original does; the tunnel by segment traversal order (render.c's portal walk).
+## Quirks deliberately not copied by default (`-quirk` restores them)
+The user's steer (2026-11-25): Toastee's Ascent shows aberrations and slowness from duplicating
+Descent's software-renderer quirks. Data and placement are faithful; renderer shortcuts are not.
+- TERRAIN.C get_avg_light averages six faces with `(f+1)%5`, counting one face twice.
+- LIGHTING.C apply_light updates only every other vertex per frame for bright lights (flicker).
+- The original reads out of the height array at the far terrain edges (clamped here) and reads
+  Segments[-2] when the flythrough reaches the exit side (aimed at the exit side here).
+- Row/column 0 of the terrain light table are never set in the original (0 here).
 
-## Steps
-1. Loaders in C (VC6): HOG, txb, PBM/ILBM (IFF), PIG bitmaps (incl. RLE), palette, compiled mine
-   (load_mine_data_compiled[_new]), polymodels. Verify against the Python probes.
-2. GDI stand-in viewer (software, any PC): terrain + planet + exit model from a fixed camera,
-   frame dumps, like quadbuild's stand-in.
-3. The ENDLEVEL camera path (exit side, flythrough, chase) driving the stand-in: the whole
-   sequence as a deterministic replay with a fixed timestep = the benchmark.
-4. NV1 backend: QTex/BTex patches with RGB555 baked textures, timing via qbprof-style log.
-5. Tunnel rendering. Then sound/music if wanted.
+## NV1 workload, measured on the stand-in (raw counts, 640x480, per frame, by state)
+"texels" = per textured polygon, its screen bounding area capped at the texture size, summed.
+"lit-varied" = textured polygons whose light differs by more than one fade level across the face.
+
+| state | tex polys avg/max | texels avg/max | lit-varied avg |
+|---|---|---|---|
+| flythrough (cockpit) | 37 / 43 | 59.5k / 68.8k | 26 |
+| lookback | 189 / 213 | 125.6k / 181.3k | 25 |
+| outside | 326 / 414 | 245.8k / 363.2k | 109 |
+| stopped | 355 / 414 | 214.7k / 217.5k | 161 |
+| panning | 280 / 370 | 193.0k / 219.9k | 107 |
+| chasing | 95 / 170 | 4.5k / 126.8k | 1 |
+
+Terrain is most of the outside states: 450 triangles, each sampled separately. As 4x4-cell
+quadratic patches (one whole 64x64 texture each, docs/formats.md) it would be ~16 patches and at
+most 65.5k texels. Wub reference costs (notes/nv1-notes.md): upload ~0.16 us/texel, patch fixed
+cost ~4-8 us (BTex) / ~18-19 us (QTex), curved QTex ~2x flat; CPU bake ~0.5 us/sample in quadbuild.
+
+## Open questions for the user (the "firm discussion")
+1. Lighting. Wub's NV1 cannot light per vertex in hardware (lit/beta classes are emulated by the
+   Resource Manager, 60-300x slower). Most tunnel faces have varying light (headlight, explosions,
+   mine flash). Options:
+   a. bake light into each face's texture every frame (CPU ~0.5 us/texel: ~30 ms for the tunnel's
+      60k texels);
+   b. one light level per face, textures pre-shaded per level and cached (fast, faceted look);
+   c. faces split into 2x2 or 4x4 sub-quads with a light level each (stepped Gouraud, cacheable);
+   d. light only at load (static light, no headlight/explosion light) - the 3dfx-era look.
+2. Curving wall panels (user's idea): Descent sides that are not planar are two triangles in the
+   original; on the NV1 they can be one quadratic patch. Which sides to curve, and how much.
+3. Cockpit on the NV1: the cockpit is a 320x200 bitmap with a transparent hole; at 640x480 it
+   needs scaling or a hi-res cockpit (the HOG has hi-res screens; check the PIG for hi-res cockpits).
+
+## How each part maps to the NV1
+- Terrain: 4x4-cell blocks -> quadratic QTex patch each, light baked at load (static sun),
+  mips by distance. Near-plane splitting (NVMath_SubdivideQSurf, SDK 3DVIEW sample).
+- Tunnel/mine sides: quads; most map one 64x64 texture once; overlays merged once (TEXMERGE.C).
+- Models: faces with arbitrary uvs -> per-face baked pow2 textures (static, cached); triangles as
+  quads with a doubled corner, adjacent triangle pairs merged, 5+ gons split.
+- Stars: points. Planet: one quad. Explosions: sprite quads.
+- No Z-buffer: render list back to front (render.c), BSP order for models (SORTNORM), far-to-near
+  terrain. The stand-in already draws in this order.
+
+## Next steps
+1. Game data section (GAMESAVE.C load_game_data): objects (robots, powerups, reactor, player
+   start), walls/doors, triggers. Draw them in the mine view.
+2. NV1 backend behind the same draw calls, once the lighting option is chosen.
+3. Player flight + collision (physics, FVI with radius) for free play in the mine.
+4. Sound/music (the user's NV1 audio path is the Win95 reason).
