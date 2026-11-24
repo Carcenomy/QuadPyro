@@ -1,0 +1,104 @@
+/* QuadPyro: Descent 1 data loaders. Formats and their sources in the original Parallax code:
+   docs/formats.md. Everything is little-endian and read byte by byte (no struct overlays). */
+#ifndef QP_DATA_H
+#define QP_DATA_H
+
+#include "qp.h"
+
+/* ---- HOG (CFILE/CFILE.C) ---- */
+int hog_open(const char *path);				/* 0 on failure */
+ubyte *hog_load(const char *name, int *size);		/* malloc'd copy, case-insensitive name; NULL if absent */
+void hog_list(void);					/* to the log */
+
+/* ---- .txb text (MAIN/TEXT.C): decoded copy, NUL-terminated ---- */
+char *txb_decode(const ubyte *data, int size);
+
+/* ---- palette.256 (2D/PALETTE.C): 768 bytes 0..63, then the fade table ---- */
+#define GR_FADE_LEVELS 34
+extern ubyte qp_palette[768];				/* 0..63 */
+extern ubyte qp_fade[GR_FADE_LEVELS * 256];
+extern unsigned qp_rgb[256];				/* 0x00RRGGBB, scaled to 0..255 */
+int pal_load(void);
+int pal_closest(int r, int g, int b);			/* 0..63 components; gr_find_closest_color */
+
+/* ---- bitmaps ---- */
+typedef struct {
+	int w, h;
+	ubyte *data;	/* w*h palette indices, row-major */
+	int flags;	/* BM_FLAG_* */
+	int avg;
+} qbitmap;
+#define BM_FLAG_TRANSPARENT		1
+#define BM_FLAG_SUPER_TRANSPARENT	2
+#define BM_FLAG_NO_LIGHTING		4
+#define BM_FLAG_RLE			8
+
+/* IFF PBM (IFF/IFF.C). Remapped to the game palette like gr_remap_bitmap_good; the file's own
+   transparent colour becomes 255. */
+int iff_load(const char *hogname, qbitmap *bm, int remap);	/* remap 0: raw indices (height maps) */
+
+/* ---- PIG (MAIN/PIGGY.C, MAIN/BM.C) ---- */
+#define MAX_TEXTURES 800
+#define MAX_POLYGON_MODELS 85
+#define MAX_SUBMODELS 10
+#define MAX_OBJ_BITMAPS 210
+typedef struct {
+	int n_models, data_size;
+	int submodel_ptrs[MAX_SUBMODELS];
+	vec3 submodel_offsets[MAX_SUBMODELS];
+	int submodel_parents[MAX_SUBMODELS];
+	vec3 mins, maxs;
+	double rad;
+	int n_textures, first_texture;
+	ubyte *data;
+} qpolymodel;
+typedef struct {
+	int num_textures;
+	unsigned short textures[MAX_TEXTURES];		/* bitmap index per texture (tmap_num) */
+	int n_polymodels;
+	qpolymodel models[MAX_POLYGON_MODELS];
+	unsigned short obj_bitmaps[MAX_OBJ_BITMAPS];
+	unsigned short obj_bitmap_ptrs[MAX_OBJ_BITMAPS];
+	int player_ship_model;
+	int exit_model, destroyed_exit_model;
+	int n_bitmaps, n_sounds;
+} qpig;
+extern qpig Pig;
+int pig_open(const char *path);
+const qbitmap *pig_bitmap(int index);		/* 1-based like GameBitmaps; decoded and cached */
+const char *pig_bitmap_name(int index);
+const qbitmap *model_texture(const qpolymodel *pm, int i);
+
+/* ---- compiled mine (MAIN/GAMESAVE.C load_level, MAIN/GAMEMINE.C load_mine_data_compiled_new) ---- */
+typedef struct { double u, v, l; } quvl;
+typedef struct {
+	int wall_num;
+	int tmap_num, tmap_num2;
+	quvl uvls[4];
+} qside;
+typedef struct {
+	short children[6];		/* -1 none, -2 exit */
+	short verts[8];
+	int special;
+	double static_light;
+	qside sides[6];
+} qsegment;
+typedef struct {
+	int num_vertices, num_segments;
+	vec3 *vertices;
+	qsegment *segments;
+} qmine;
+extern qmine Mine;
+extern const ubyte Side_to_verts[6][4];	/* MAIN/MGLOBAL.C (plain, unencrypted values) */
+#define WLEFT 0
+#define WTOP 1
+#define WRIGHT 2
+#define WBOTTOM 3
+#define WBACK 4
+#define WFRONT 5
+int mine_load(const char *rdlname);
+vec3 segment_center(int seg);
+vec3 side_center(int seg, int side);
+mat3 segment_orient(int seg);		/* extract_orient_from_segment */
+
+#endif
