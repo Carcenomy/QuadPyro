@@ -52,7 +52,16 @@ typedef struct {
 	int n_textures, first_texture;
 	ubyte *data;
 } qpolymodel;
+#define VCLIP_MAXNUM 70
+#define VCLIP_MAX_FRAMES 30
+#define VF_ROD 1
+typedef struct {	/* MAIN/VCLIP.H */
+	double play_time, frame_time, light_value;
+	int num_frames, flags, sound_num;
+	unsigned short frames[VCLIP_MAX_FRAMES];
+} qvclip;
 typedef struct {
+	qvclip vclips[VCLIP_MAXNUM];
 	int num_textures;
 	unsigned short textures[MAX_TEXTURES];		/* bitmap index per texture (tmap_num) */
 	int n_polymodels;
@@ -60,6 +69,8 @@ typedef struct {
 	unsigned short obj_bitmaps[MAX_OBJ_BITMAPS];
 	unsigned short obj_bitmap_ptrs[MAX_OBJ_BITMAPS];
 	int player_ship_model;
+	int num_cockpits;
+	unsigned short cockpit_bitmaps[4];	/* CM_FULL_COCKPIT, CM_REAR_VIEW, CM_STATUS_BAR, (unused) */
 	int exit_model, destroyed_exit_model;
 	int n_bitmaps, n_sounds;
 } qpig;

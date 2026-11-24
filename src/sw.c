@@ -14,15 +14,26 @@ void sw_init(sw_view *vw, int w, int h)
 	vw->pix = (unsigned *)qp_alloc(w * h * sizeof(unsigned));
 	vw->near_z = 0.25;
 	vw->orient.rvec = v3(1, 0, 0); vw->orient.uvec = v3(0, 1, 0); vw->orient.fvec = v3(0, 0, 1);
+	sw_set_window(vw, 0, 0, w, h);
 }
 
-/* Descent's default view is 90 degrees across the width, with the height scaled as for a 4:3
-   display (320x200 has tall pixels). */
+void sw_set_window(sw_view *vw, int x, int y, int w, int h)
+{
+	vw->vx = x; vw->vy = y; vw->vw = w; vw->vh = h;
+}
+
+/* 3D/SETUP.ASM g3_start_frame: screen aspect sc_aspect = (sc_w * 3) / (sc_h * 4) (2D/GR.C), then
+   s = sc_aspect * canvas_h / canvas_w; Window_scale = (s, 1) if s <= 1 else (1, 1/s); a point
+   projects to canvas centre + x * Window_scale.x * (canvas_w / 2) / z. For a full 4:3 frame that is
+   90 degrees vertically and ~106 across. */
 void sw_set_camera(sw_view *vw, vec3 pos, const mat3 *orient, double zoom)
 {
+	double sc_aspect = (vw->w * 3.0) / (vw->h * 4.0), s = sc_aspect * vw->vh / vw->vw, wx = 1, wy = 1;
+	if (s <= 1.0) wx = s; else wy = 1.0 / s;
 	vw->pos = pos; vw->orient = *orient;
-	vw->sx = vw->w * 0.5 * zoom;
-	vw->sy = vw->sx * ((double)vw->h / vw->w) * (4.0 / 3.0);
+	vw->cx = vw->vx + vw->vw * 0.5; vw->cy = vw->vy + vw->vh * 0.5;
+	vw->sx = vw->vw * 0.5 * wx * zoom;
+	vw->sy = vw->vh * 0.5 * wy * zoom;
 	vw->polys = vw->polys_drawn = vw->pixels = 0;
 }
 
@@ -65,8 +76,8 @@ static void raster(sw_view *vw, const svert *s, int n, const qbitmap *bm, int li
 	int transparent = bm && (bm->flags & (BM_FLAG_TRANSPARENT | BM_FLAG_SUPER_TRANSPARENT));
 	for (i = 0; i < n; i++) { if (s[i].y < miny) miny = s[i].y; if (s[i].y > maxy) maxy = s[i].y; }
 	y0 = (int)ceil(miny - 0.5); y1 = (int)ceil(maxy - 0.5) - 1;
-	if (y0 < 0) y0 = 0;
-	if (y1 > vw->h - 1) y1 = vw->h - 1;
+	if (y0 < vw->vy) y0 = vw->vy;
+	if (y1 > vw->vy + vw->vh - 1) y1 = vw->vy + vw->vh - 1;
 	for (y = y0; y <= y1; y++) {
 		double yc = y + 0.5;
 		svert L, R;
@@ -88,8 +99,8 @@ static void raster(sw_view *vw, const svert *s, int n, const qbitmap *bm, int li
 		}
 		if (!have || R.x <= L.x) continue;
 		x0 = (int)ceil(L.x - 0.5); x1 = (int)ceil(R.x - 0.5) - 1;
-		if (x0 < 0) x0 = 0;
-		if (x1 > vw->w - 1) x1 = vw->w - 1;
+		if (x0 < vw->vx) x0 = vw->vx;
+		if (x1 > vw->vx + vw->vw - 1) x1 = vw->vx + vw->vw - 1;
 		{
 			double dx = R.x - L.x;
 			double diz = (R.iz - L.iz) / dx, duz = (R.uz - L.uz) / dx, dvz = (R.vz - L.vz) / dx, dl = (R.l - L.l) / dx;
@@ -130,8 +141,8 @@ static void draw_view(sw_view *vw, const sw_vert *v, int n, const qbitmap *bm, i
 	if (m < 3) return;
 	for (i = 0; i < m; i++) {
 		double iz = 1.0 / c[i].p.z;
-		s[i].x = vw->w * 0.5 + c[i].p.x * vw->sx * iz;
-		s[i].y = vw->h * 0.5 - c[i].p.y * vw->sy * iz;
+		s[i].x = vw->cx + c[i].p.x * vw->sx * iz;
+		s[i].y = vw->cy - c[i].p.y * vw->sy * iz;
 		s[i].iz = iz; s[i].uz = c[i].u * iz; s[i].vz = c[i].v * iz; s[i].l = c[i].l;
 	}
 	vw->polys_drawn++;
@@ -166,10 +177,41 @@ void sw_pixel_view(sw_view *vw, vec3 p, int colour)
 {
 	int x, y;
 	if (p.z <= vw->near_z) return;
-	x = (int)floor(vw->w * 0.5 + p.x * vw->sx / p.z);
-	y = (int)floor(vw->h * 0.5 - p.y * vw->sy / p.z);
-	if (x < 0 || y < 0 || x >= vw->w || y >= vw->h) return;
+	x = (int)floor(vw->cx + p.x * vw->sx / p.z);
+	y = (int)floor(vw->cy - p.y * vw->sy / p.z);
+	if (x < vw->vx || y < vw->vy || x >= vw->vx + vw->vw || y >= vw->vy + vw->vh) return;
 	vw->pix[y * vw->w + x] = qp_rgb[colour & 255];
+}
+
+/* g3_draw_bitmap (3D/ROD.ASM): a screen-aligned sprite of half-size w x h (3D units) at p,
+   unlit and transparent */
+void sw_blob_view(sw_view *vw, vec3 p, double w, double h, const qbitmap *bm)
+{
+	sw_vert v[4];
+	int i;
+	qbitmap t;
+	if (!bm || p.z <= vw->near_z) return;
+	t = *bm; t.flags |= BM_FLAG_TRANSPARENT; bm = &t;	/* blobs are always drawn masked (gr_bitmapm) */
+	v[0].p = v3(p.x - w, p.y + h, p.z); v[0].u = 0; v[0].v = 0;
+	v[1].p = v3(p.x + w, p.y + h, p.z); v[1].u = 1; v[1].v = 0;
+	v[2].p = v3(p.x + w, p.y - h, p.z); v[2].u = 1; v[2].v = 1;
+	v[3].p = v3(p.x - w, p.y - h, p.z); v[3].u = 0; v[3].v = 1;
+	for (i = 0; i < 4; i++) v[i].l = 1;
+	draw_view(vw, v, 4, bm, 0, 0);
+}
+
+/* gr_ubitmapm at 0,0 scaled to the frame: 255 is transparent */
+void sw_bitmap_2d(sw_view *vw, const qbitmap *bm)
+{
+	int x, y;
+	if (!bm) return;
+	for (y = 0; y < vw->h; y++) {
+		const ubyte *row = bm->data + (y * bm->h / vw->h) * bm->w;
+		for (x = 0; x < vw->w; x++) {
+			int c = row[x * bm->w / vw->w];
+			if (c != 255) vw->pix[y * vw->w + x] = qp_rgb[c];
+		}
+	}
 }
 
 int sw_write_bmp(const sw_view *vw, const char *path)

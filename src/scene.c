@@ -259,37 +259,7 @@ void render_external_scene(sw_view *vw, qscene *sc, const qscene_opts *o)
 }
 
 /* ---- mine (stand-in check, not the real portal renderer) ---- */
-typedef struct { ubyte *data; int key; } mergecache;
-static mergecache mcache[256];
-static const qbitmap *side_bitmap(int t1, int t2, qbitmap *tmp)
-{
-	const qbitmap *bot = pig_bitmap(Pig.textures[t1 & 0x3fff]), *top;
-	int orient, x, y, key, slot;
-	if (!t2 || !bot) return bot;
-	top = pig_bitmap(Pig.textures[t2 & 0x3fff]);
-	if (!top || bot->w != 64 || bot->h != 64 || top->w != 64 || top->h != 64) return bot;
-	key = (t1 << 16) | (t2 & 0xffff); slot = (unsigned)(key * 2654435761u) >> 24;
-	*tmp = *bot; tmp->flags = (top->flags & BM_FLAG_SUPER_TRANSPARENT) ? BM_FLAG_TRANSPARENT : bot->flags;
-	if (mcache[slot].data && mcache[slot].key == key) { tmp->data = mcache[slot].data; return tmp; }
-	if (!mcache[slot].data) mcache[slot].data = (ubyte *)qp_alloc(64 * 64);
-	mcache[slot].key = key;
-	orient = (t2 >> 14) & 3;
-	for (y = 0; y < 64; y++)	/* MAIN/TEXMERGE.C */
-		for (x = 0; x < 64; x++) {
-			int c;
-			switch (orient) {
-			case 0: c = top->data[64 * y + x]; break;
-			case 1: c = top->data[64 * x + (63 - y)]; break;
-			case 2: c = top->data[64 * (63 - y) + (63 - x)]; break;
-			default: c = top->data[64 * (63 - x) + y]; break;
-			}
-			if (c == 255) c = bot->data[64 * y + x];
-			else if (c == 254 && (top->flags & BM_FLAG_SUPER_TRANSPARENT)) c = 255;
-			mcache[slot].data[64 * y + x] = (ubyte)c;
-		}
-	tmp->data = mcache[slot].data;
-	return tmp;
-}
+extern const qbitmap *side_bitmap(int t1, int t2, qbitmap *tmp);	/* render.c */
 
 typedef struct { double d; int seg, side; } sideord;
 static int cmp_side(const void *a, const void *b)

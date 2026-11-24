@@ -1,14 +1,19 @@
 /* QuadPyro stand-in viewer (GDI, any PC).
-   quadpyro [-hog path] [-pig path] [-level N] [-view NAME] [-size WxH] [-dump file.bmp] [-quirk] [-nocull]
-   Views: out (from the exit, looking out), lookback (outside, looking back at the exit), planet,
-   high (above the terrain), tunnel (inside the mine, facing the exit).
-   Keys: arrows turn, W/S forward/back, A/D strafe, R/F up/down, Q/E roll, 1-5 views, F12 dump, Esc quit. */
+   quadpyro [-hog path] [-pig path] [-level N] [-size WxH] [-view NAME] [-dump file.bmp]
+            [-play DIR [-every N]] [-dt SECONDS] [-cockpit full|none] [-quirk] [-nocull]
+   -view: out, lookback, planet, high, tunnel (fixed cameras; -dump renders one and exits).
+   -play DIR: runs the end-level sequence on the fixed time step (-dt, default 1/30 s) and writes
+   every Nth frame to DIR\seq_NNNNN.bmp, then exits; seq.log there lists time and state per frame.
+   -quirk: copy the original's software-renderer quirks (terrain light averaging, every-other-vertex
+   dynamic light). Keys: P plays the sequence in real time, arrows turn, W/S/A/D/R/F move, Q/E roll,
+   1-5 fixed views, X toggles the destroyed exit, C toggles the cockpit, F12 dumps, Esc quits. */
 #include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
-#include "scene.h"
+#include "endseq.h"
+#include "segs.h"
 
 #ifndef INVALID_FILE_ATTRIBUTES
 #define INVALID_FILE_ATTRIBUTES ((DWORD)-1)	/* not in the VC6 headers */
@@ -17,9 +22,11 @@
 static sw_view vw;
 static qscene sc;
 static qscene_opts opts = { 0, 1 };
+static qendseq_opts eopts = { CM_FULL_COCKPIT, 0, 1 };
 static vec3 cam_pos;
 static mat3 cam_orient;
-static int view_mode;	/* 0 exterior, 1 mine */
+static int view_mode;	/* 0 exterior, 1 mine, 2 sequence */
+static int playing;
 static const char *view_names[] = { "out", "lookback", "planet", "high", "tunnel" };
 static char status[256];
 
@@ -39,17 +46,29 @@ static void set_view(int v)
 
 static void render(void)
 {
+	if (view_mode == 2) {
+		endseq_render(&vw, &sc, &opts, &eopts);
+		sprintf(status, "QuadPyro  t=%.2f %s  polys %d drawn %d  segs %d  pixels %d", endseq_time(), endseq_state_name(),
+			vw.polys, vw.polys_drawn, N_render_segs, vw.pixels);
+		return;
+	}
+	sw_set_window(&vw, 0, 0, vw.w, vw.h);
 	sw_set_camera(&vw, cam_pos, &cam_orient, 1.0);
 	if (view_mode == 0) render_external_scene(&vw, &sc, &opts);
-	else { sw_clear(&vw, 0); render_mine_brute(&vw, 400.0); }
+	else {
+		qrender_opts ro;
+		int s = find_point_seg(cam_pos, sc.exit_seg);
+		ro.flash_scale = 1; ro.headlight = eopts.headlight; ro.light_quirk = eopts.light_quirk; ro.max_segs = 0;
+		sw_clear(&vw, 0);
+		if (s >= 0) render_mine(&vw, s, &ro);
+	}
 	sprintf(status, "QuadPyro stand-in  %dx%d  polys %d drawn %d  pixels %d  pos %.0f %.0f %.0f",
 		vw.w, vw.h, vw.polys, vw.polys_drawn, vw.pixels, cam_pos.x, cam_pos.y, cam_pos.z);
 }
 
 static void turn(double pitch, double head, double bank)	/* small rotations about the view axes */
 {
-	mat3 m = cam_orient;
-	vec3 f = m.fvec, u = m.uvec, r = m.rvec;
+	vec3 f = cam_orient.fvec, u = cam_orient.uvec, r = cam_orient.rvec;
 	f = vnorm(vadd(f, vadd(vscale(u, -pitch), vscale(r, head))));
 	u = vnorm(vadd(u, vscale(r, -bank)));
 	cam_orient = vector_2_matrix(f, &u, NULL);
@@ -60,6 +79,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 	switch (msg) {
 	case WM_KEYDOWN: {
 		double step = 10.0, ang = 0.03;
+		if (view_mode == 2 && wp != 'P' && wp != 'C' && wp != VK_ESCAPE && wp != VK_F12) { view_mode = 1; playing = 0; }
 		switch (wp) {
 		case VK_ESCAPE: PostQuitMessage(0); return 0;
 		case VK_LEFT: turn(0, -ang, 0); break;
@@ -75,6 +95,8 @@ static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 		case 'Q': turn(0, 0, -ang); break;
 		case 'E': turn(0, 0, ang); break;
 		case 'X': sc.mine_destroyed ^= 1; break;
+		case 'C': eopts.cockpit_mode = eopts.cockpit_mode == CM_FULL_COCKPIT ? CM_FULL_SCREEN : CM_FULL_COCKPIT; break;
+		case 'P': if (endseq_start(&sc)) { view_mode = 2; playing = 1; } break;
 		case VK_F12: sw_write_bmp(&vw, "quadpyro.bmp"); break;
 		default: if (wp >= '1' && wp <= '5') set_view((int)(wp - '1')); else return 0;
 		}
@@ -116,10 +138,39 @@ static int open_data(const char *hog, const char *pig)
 	return 0;
 }
 
+static int play_to_dir(const char *dir, int every, double dt)
+{
+	char path[MAX_PATH];
+	FILE *log;
+	int frame = 0, written = 0, last_state = -1;
+	sprintf(path, "%s\\seq.log", dir);
+	log = fopen(path, "w");
+	if (!endseq_start(&sc)) { fprintf(stderr, "no exit sequence for this level (see quadpyro.log)\n"); return 1; }
+	view_mode = 2;
+	for (;;) {
+		int more;
+		if (frame % every == 0 || endseq_state() != last_state) {
+			render();
+			sprintf(path, "%s\\seq_%05d.bmp", dir, frame);
+			sw_write_bmp(&vw, path);
+			written++;
+			if (log) fprintf(log, "%05d %s\n", frame, status);
+		}
+		last_state = endseq_state();
+		more = endseq_frame(&sc, dt);
+		frame++;
+		if (!more || frame > 60 * 60 * 5) break;
+	}
+	if (log) { fprintf(log, "end after %d frames (%.2f s), %d written\n", frame, frame * dt, written); fclose(log); }
+	printf("sequence: %d frames (%.2f s at dt %.4f), %d written to %s\n", frame, frame * dt, dt, written, dir);
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
-	const char *hog = NULL, *pig = NULL, *dump = NULL;
-	int level = 1, w = 320, h = 200, v = 1, i;
+	const char *hog = NULL, *pig = NULL, *dump = NULL, *playdir = NULL;
+	int level = 1, w = 320, h = 200, v = 1, i, every = 15;
+	double dt = 1.0 / 30;
 	char rdl[16];
 	for (i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "-hog") && i + 1 < argc) hog = argv[++i];
@@ -127,7 +178,11 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "-level") && i + 1 < argc) level = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "-size") && i + 1 < argc) sscanf(argv[++i], "%dx%d", &w, &h);
 		else if (!strcmp(argv[i], "-dump") && i + 1 < argc) dump = argv[++i];
-		else if (!strcmp(argv[i], "-quirk")) opts.light_quirk = 1;
+		else if (!strcmp(argv[i], "-play") && i + 1 < argc) playdir = argv[++i];
+		else if (!strcmp(argv[i], "-every") && i + 1 < argc) every = atoi(argv[++i]);
+		else if (!strcmp(argv[i], "-dt") && i + 1 < argc) dt = atof(argv[++i]);
+		else if (!strcmp(argv[i], "-cockpit") && i + 1 < argc) eopts.cockpit_mode = !_stricmp(argv[++i], "none") ? CM_FULL_SCREEN : CM_FULL_COCKPIT;
+		else if (!strcmp(argv[i], "-quirk")) opts.light_quirk = eopts.light_quirk = 1;
 		else if (!strcmp(argv[i], "-nocull")) opts.cull_terrain = 0;
 		else if (!strcmp(argv[i], "-view") && i + 1 < argc) {
 			int k;
@@ -135,12 +190,15 @@ int main(int argc, char **argv)
 			for (k = 0; k < 5; k++) if (!_stricmp(argv[i], view_names[k])) v = k;
 		}
 	}
+	if (every < 1) every = 1;
+	if (dt <= 0) dt = 1.0 / 30;
 	if (!open_data(hog, pig)) { fprintf(stderr, "cannot open DESCENT.HOG / DESCENT.PIG (see quadpyro.log)\n"); return 1; }
 	if (!pal_load()) return 1;
 	sprintf(rdl, "level%02d.rdl", level);
 	if (!mine_load(rdl)) { fprintf(stderr, "cannot load %s\n", rdl); return 1; }
 	if (!scene_load(&sc, level, &opts)) { fprintf(stderr, "cannot load the exit scene (see quadpyro.log)\n"); return 1; }
 	sw_init(&vw, w, h);
+	if (playdir) return play_to_dir(playdir, every, dt);
 	set_view(v);
 	render();
 	if (dump) {
@@ -154,6 +212,8 @@ int main(int argc, char **argv)
 		HWND hw;
 		MSG msg;
 		RECT r;
+		DWORD last = GetTickCount();
+		double acc = 0;
 		memset(&wc, 0, sizeof(wc));
 		wc.lpfnWndProc = wndproc; wc.hInstance = GetModuleHandle(NULL); wc.lpszClassName = "QuadPyro";
 		wc.hCursor = LoadCursor(NULL, IDC_ARROW);
@@ -162,8 +222,26 @@ int main(int argc, char **argv)
 		AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
 		hw = CreateWindowA("QuadPyro", status, WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
 			r.right - r.left, r.bottom - r.top, NULL, NULL, wc.hInstance, NULL);
-		while (GetMessageA(&msg, NULL, 0, 0) > 0) { TranslateMessage(&msg); DispatchMessageA(&msg); }
-		(void)hw;
+		for (;;) {
+			if (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
+				if (msg.message == WM_QUIT) break;
+				TranslateMessage(&msg); DispatchMessageA(&msg);
+				continue;
+			}
+			if (playing) {	/* real time, fixed steps */
+				DWORD now = GetTickCount();
+				acc += (now - last) / 1000.0;
+				last = now;
+				while (acc >= dt && playing) { acc -= dt; if (!endseq_frame(&sc, dt)) playing = 0; }
+				render();
+				SetWindowTextA(hw, status);
+				InvalidateRect(hw, NULL, FALSE);
+				UpdateWindow(hw);
+			} else {
+				last = GetTickCount(); acc = 0;
+				WaitMessage();
+			}
+		}
 	}
 	return 0;
 }

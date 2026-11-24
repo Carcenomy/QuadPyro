@@ -193,7 +193,16 @@ int pig_open(const char *path)
 	for (i = 0; i < MAX_TEXTURES; i++) Pig.textures[i] = (unsigned short)rd_u16(pig_data + p + i * 2);
 	p += MAX_TEXTURES * 2 + MAX_TEXTURES * SZ_TMAP_INFO;
 	p += 250 + 250;							/* Sounds, AltSounds */
-	p += 4 + 70 * SZ_VCLIP;						/* Num_vclips, Vclip */
+	p += 4;								/* Num_vclips (reads 0 in this PIG) */
+	for (i = 0; i < VCLIP_MAXNUM; i++) {				/* Vclip[] */
+		const ubyte *v = pig_data + p + i * SZ_VCLIP;
+		qvclip *c = &Pig.vclips[i];
+		c->play_time = FIX2D(rd_i32(v)); c->num_frames = rd_i32(v + 4); c->frame_time = FIX2D(rd_i32(v + 8));
+		c->flags = rd_i32(v + 12); c->sound_num = rd_s16(v + 16);
+		for (k = 0; k < VCLIP_MAX_FRAMES; k++) c->frames[k] = (unsigned short)rd_u16(v + 18 + k * 2);
+		c->light_value = FIX2D(rd_i32(v + 78));
+	}
+	p += VCLIP_MAXNUM * SZ_VCLIP;
 	p += 4 + 60 * SZ_ECLIP;						/* Num_effects, Effects */
 	p += 4 + 30 * SZ_WCLIP;						/* Num_wall_anims, WallAnims */
 	p += 4 + 30 * SZ_ROBOT_INFO;					/* N_robot_types, Robot_info */
@@ -228,7 +237,9 @@ int pig_open(const char *path)
 	for (i = 0; i < MAX_OBJ_BITMAPS; i++) Pig.obj_bitmap_ptrs[i] = (unsigned short)rd_u16(pig_data + p + i * 2);
 	p += MAX_OBJ_BITMAPS * 2;
 	Pig.player_ship_model = rd_i32(pig_data + p); p += SZ_PLAYER_SHIP;
-	p += 4 + 4 * 2;							/* Num_cockpits, cockpit_bitmap */
+	Pig.num_cockpits = rd_i32(pig_data + p); p += 4;
+	for (i = 0; i < 4; i++) Pig.cockpit_bitmaps[i] = (unsigned short)rd_u16(pig_data + p + i * 2);	/* cockpit_bitmap[N_COCKPIT_BITMAPS] */
+	p += 4 * 2;
 	p += 250 + 250;							/* Sounds, AltSounds again */
 	p += 4 + 100 + 100 + 100 * 4;					/* Num_total_object_types, ObjType, ObjId, ObjStrength */
 	p += 4;								/* First_multi_bitmap_num */

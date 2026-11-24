@@ -10,6 +10,8 @@
 typedef struct {
 	int w, h;
 	unsigned *pix;		/* 0x00RRGGBB, w*h */
+	int vx, vy, vw, vh;	/* 3D window (canvas) inside the frame; drawing is clipped to it */
+	double cx, cy;		/* projection centre */
 	double sx, sy;		/* projection scale x, y (pixels at z = 1) */
 	vec3 pos;		/* eye */
 	mat3 orient;		/* view orientation */
@@ -21,7 +23,10 @@ typedef struct {
 typedef struct { vec3 p; double u, v, l; } sw_vert;	/* world-space vertex; u, v in texture widths; l 0..1 */
 
 void sw_init(sw_view *vw, int w, int h);
+void sw_set_window(sw_view *vw, int x, int y, int w, int h);	/* the 3D canvas; default the whole frame */
 void sw_set_camera(sw_view *vw, vec3 pos, const mat3 *orient, double zoom);	/* zoom 1 = Descent default */
+void sw_blob_view(sw_view *vw, vec3 p, double w, double h, const qbitmap *bm);	/* g3_draw_bitmap: unlit sprite */
+void sw_bitmap_2d(sw_view *vw, const qbitmap *bm);	/* full-frame overlay (cockpit), 255 transparent, scaled */
 void sw_clear(sw_view *vw, unsigned rgb);
 vec3 sw_to_view(const sw_view *vw, vec3 p);
 /* textured polygon, world space. lit = 0 draws full bright (BM_FLAG_NO_LIGHTING too). */
