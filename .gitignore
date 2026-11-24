@@ -1,0 +1,17 @@
+out/
+*.obj
+*.exe
+*.pch
+*.pdb
+*.ilk
+*.res
+*.log
+data/
+*.hog
+*.HOG
+*.pig
+*.PIG
+captures/*
+!captures/.gitkeep
+tools/winscp-*.local.*
+__pycache__/
