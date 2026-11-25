@@ -444,7 +444,7 @@ void endseq_render(sw_view *vw, qscene *sc, const qscene_opts *so, const qendseq
 	const qbitmap *cockpit = NULL;
 	vec3 eye = v->pos;
 	mat3 view = v->orient;
-	sw_clear(vw, 0);
+	sw_clear(vw, pal_closest(0, 0, 0));
 	if (mode == CM_FULL_COCKPIT && Pig.num_cockpits > 0) {
 		cockpit = pig_bitmap(Pig.cockpit_bitmaps[CM_FULL_COCKPIT]);
 		if (cockpit && hole_found < 0) find_cockpit_hole(cockpit);

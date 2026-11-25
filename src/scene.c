@@ -290,7 +290,7 @@ static void render_terrain(sw_view *vw, const qscene *sc, const qscene_opts *o, 
 
 void render_external_scene(sw_view *vw, qscene *sc, const qscene_opts *o, const qrender_opts *mine)
 {
-	sw_clear(vw, 0);
+	sw_clear(vw, pal_closest(0, 0, 0));
 	draw_stars(vw, sc);
 	{	/* satellite */
 		vec3 p = sw_to_view(vw, sc->satellite_pos);

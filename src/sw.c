@@ -11,7 +11,7 @@ void sw_init(sw_view *vw, int w, int h)
 {
 	memset(vw, 0, sizeof(*vw));
 	vw->w = w; vw->h = h;
-	vw->pix = (unsigned *)qp_alloc(w * h * sizeof(unsigned));
+	vw->pix = (ubyte *)qp_alloc(w * h);
 	vw->near_z = 0.25;
 	vw->orient.rvec = v3(1, 0, 0); vw->orient.uvec = v3(0, 1, 0); vw->orient.fvec = v3(0, 0, 1);
 	sw_set_window(vw, 0, 0, w, h);
@@ -38,10 +38,9 @@ void sw_set_camera(sw_view *vw, vec3 pos, const mat3 *orient, double zoom)
 	vw->tpolys = vw->tverts = vw->tvaried = 0; vw->tex_needed = 0;
 }
 
-void sw_clear(sw_view *vw, unsigned rgb)
+void sw_clear(sw_view *vw, int colour)
 {
-	int i, n = vw->w * vw->h;
-	for (i = 0; i < n; i++) vw->pix[i] = rgb;
+	memset(vw->pix, colour & 255, (size_t)vw->w * vw->h);
 }
 
 vec3 sw_to_view(const sw_view *vw, vec3 p) { return vrotate(vsub(p, vw->pos), &vw->orient); }
@@ -107,7 +106,7 @@ static void raster(sw_view *vw, const svert *s, int n, const qbitmap *bm, int li
 			double diz = (R.iz - L.iz) / dx, duz = (R.uz - L.uz) / dx, dvz = (R.vz - L.vz) / dx, dl = (R.l - L.l) / dx;
 			double off = x0 + 0.5 - L.x;
 			double iz = L.iz + diz * off, uz = L.uz + duz * off, vz = L.vz + dvz * off, l = L.l + dl * off;
-			unsigned *dst = vw->pix + y * vw->w;
+			ubyte *dst = vw->pix + y * vw->w;
 			for (x = x0; x <= x1; x++, iz += diz, uz += duz, vz += dvz, l += dl) {
 				int c;
 				if (bm) {
@@ -124,7 +123,7 @@ static void raster(sw_view *vw, const svert *s, int n, const qbitmap *bm, int li
 					}
 				} else
 					c = colour;
-				dst[x] = qp_rgb[c];
+				dst[x] = (ubyte)c;
 				vw->pixels++;
 			}
 		}
@@ -197,7 +196,7 @@ void sw_pixel_view(sw_view *vw, vec3 p, int colour)
 	x = (int)floor(vw->cx + p.x * vw->sx / p.z);
 	y = (int)floor(vw->cy - p.y * vw->sy / p.z);
 	if (x < vw->vx || y < vw->vy || x >= vw->vx + vw->vw || y >= vw->vy + vw->vh) return;
-	vw->pix[y * vw->w + x] = qp_rgb[colour & 255];
+	vw->pix[y * vw->w + x] = (ubyte)colour;
 }
 
 /* g3_draw_bitmap (3D/ROD.ASM): a screen-aligned sprite of half-size w x h (3D units) at p,
@@ -226,7 +225,7 @@ void sw_bitmap_2d(sw_view *vw, const qbitmap *bm)
 		const ubyte *row = bm->data + (y * bm->h / vw->h) * bm->w;
 		for (x = 0; x < vw->w; x++) {
 			int c = row[x * bm->w / vw->w];
-			if (c != 255) vw->pix[y * vw->w + x] = qp_rgb[c];
+			if (c != 255) vw->pix[y * vw->w + x] = (ubyte)c;
 		}
 	}
 }
@@ -245,7 +244,7 @@ int sw_write_bmp(const sw_view *vw, const char *path)
 	fwrite(hdr, 1, 54, f);
 	for (y = vw->h - 1; y >= 0; y--) {
 		for (x = 0; x < vw->w; x++) {
-			unsigned c = vw->pix[y * vw->w + x];
+			unsigned c = qp_rgb[vw->pix[y * vw->w + x]];
 			unsigned char bgr[3];
 			bgr[0] = (unsigned char)c; bgr[1] = (unsigned char)(c >> 8); bgr[2] = (unsigned char)(c >> 16);
 			fwrite(bgr, 1, 3, f);
