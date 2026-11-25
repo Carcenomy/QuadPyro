@@ -8,6 +8,7 @@
 #include "scene.h"
 #include "model.h"
 #include "render.h"
+#include "segs.h"
 
 #define GRID_SCALE 40.0		/* i2f(2*20) */
 #define HEIGHT_SCALE 1.0	/* f1_0 */
@@ -212,6 +213,40 @@ static void draw_tri(sw_view *vw, const qscene *sc, const qscene_opts *o, vec3 p
 	sw_tmap(vw, v, 3, &sc->terrain_bm, 1);
 }
 
+/* The mine seen from outside is seen only through the exit opening: RENDER.C clips everything past a
+   portal to the portal's screen rectangle (its render windows), so do the same with the exit side.
+   Without it the tunnel's floor, which faces up, showed through the hill from above. */
+static void render_mine_through_exit(sw_view *vw, const qscene *sc, const qrender_opts *mine)
+{
+	int k, ox = vw->vx, oy = vw->vy, ow = vw->vw, oh = vw->vh, x0, y0, x1, y1;
+	double l = 1e30, r = -1e30, t = 1e30, b = -1e30;
+	const qsegment *sg = &Mine.segments[sc->exit_seg];
+	vec3 p0 = Mine.vertices[sg->verts[Side_to_verts[sc->exit_side][0]]];
+	if (vdot(vsub(vw->pos, p0), vsub(sc->mine_side_exit_point, sc->mine_exit_point)) <= 0) {	/* behind the opening (outward = centre to exit side) */
+		if (find_point_seg(vw->pos, sc->exit_seg) >= 0) render_mine(vw, sc->exit_seg, mine);	/* still in the tunnel: whole window */
+		return;	/* otherwise up on the hill: the tunnel is hidden */
+	}
+	for (k = 0; k < 4; k++) {
+		vec3 v = sw_to_view(vw, Mine.vertices[sg->verts[Side_to_verts[sc->exit_side][k]]]);
+		double x, y;
+		if (v.z <= vw->near_z) { l = ox; r = ox + ow; t = oy; b = oy + oh; break; }	/* straddles the eye: whole window */
+		x = vw->cx + v.x * vw->sx / v.z; y = vw->cy - v.y * vw->sy / v.z;
+		if (x < l) l = x;
+		if (x > r) r = x;
+		if (y < t) t = y;
+		if (y > b) b = y;
+	}
+	x0 = (int)floor(l); y0 = (int)floor(t); x1 = (int)ceil(r); y1 = (int)ceil(b);
+	if (x0 < ox) x0 = ox;
+	if (y0 < oy) y0 = oy;
+	if (x1 > ox + ow) x1 = ox + ow;
+	if (y1 > oy + oh) y1 = oy + oh;
+	if (x1 <= x0 || y1 <= y0) return;
+	sw_set_window(vw, x0, y0, x1 - x0, y1 - y0);
+	render_mine(vw, sc->exit_seg, mine);
+	sw_set_window(vw, ox, oy, ow, oh);
+}
+
 static void render_terrain(sw_view *vw, const qscene *sc, const qscene_opts *o, const qrender_opts *mine)
 {
 	int i, j, n = 0, nc = (sc->grid_h - 1) * (sc->grid_w - 1), org_i = sc->exit_bmy, org_j = sc->exit_bmx, mine_tiles_drawn = 0;
@@ -245,7 +280,7 @@ static void render_terrain(sw_view *vw, const qscene *sc, const qscene_opts *o, 
 		if (i == org_i && j == org_j - 1) mine_tiles_drawn |= 4;
 		if (i == org_i - 1 && j == org_j - 1) mine_tiles_drawn |= 8;
 		if (mine_tiles_drawn == 0xf) {
-			if (mine) render_mine(vw, sc->exit_seg, mine);
+			if (mine) render_mine_through_exit(vw, sc, mine);
 			mine_tiles_drawn = -1;
 		}
 	}

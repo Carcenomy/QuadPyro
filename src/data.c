@@ -101,10 +101,12 @@ int pal_load(void)
 
 /* gr_find_closest_color: least squared distance over the palette (the original also caches
    results and skips nothing else; colours 254/255 are included as in the original) */
+/* 2D/PALETTE.C gr_find_closest_color: searches 0..253 only ("we dont want to check the transparent
+   color"). Searching 254/255 too made bright texels transparent (Earth's northern hemisphere). */
 int pal_closest(int r, int g, int b)
 {
 	int i, best = 0, bestv = 0x7fffffff;
-	for (i = 0; i < 256; i++) {
+	for (i = 0; i < 254; i++) {
 		int dr = qp_palette[i * 3] - r, dg = qp_palette[i * 3 + 1] - g, db = qp_palette[i * 3 + 2] - b;
 		int v = dr * dr + dg * dg + db * db;
 		if (v < bestv) { bestv = v; best = i; if (!v) break; }

@@ -74,7 +74,7 @@ static void raster(sw_view *vw, const svert *s, int n, const qbitmap *bm, int li
 {
 	double miny = 1e30, maxy = -1e30;
 	int i, y, y0, y1, tw = bm ? bm->w : 1, th = bm ? bm->h : 1;
-	int transparent = bm && (bm->flags & (BM_FLAG_TRANSPARENT | BM_FLAG_SUPER_TRANSPARENT));
+	int transparent = bm && (bm->flags & BM_FLAG_TRANSPARENT);	/* TEXMAP: only colour 255 is skipped (254 is resolved by TEXMERGE) */
 	for (i = 0; i < n; i++) { if (s[i].y < miny) miny = s[i].y; if (s[i].y > maxy) maxy = s[i].y; }
 	y0 = (int)ceil(miny - 0.5); y1 = (int)ceil(maxy - 0.5) - 1;
 	if (y0 < vw->vy) y0 = vw->vy;
@@ -116,7 +116,7 @@ static void raster(sw_view *vw, const svert *s, int n, const qbitmap *bm, int li
 					tu %= tw; if (tu < 0) tu += tw;
 					tv %= th; if (tv < 0) tv += th;
 					c = bm->data[tv * tw + tu];
-					if (transparent && c >= 254) continue;
+					if (transparent && c == 255) continue;
 					if (lit) {
 						row = (int)(l * 32.0);	/* NUM_LIGHTING_LEVELS; fade row 31 ~ full, 0 black */
 						if (row < 0) row = 0; else if (row > 31) row = 31;
