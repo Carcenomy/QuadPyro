@@ -90,3 +90,18 @@ be the backbone of FirstWave's quad testing. The station model stays off, as in 
 640x480 GDI popup), per-state fps / render / present / texels to results\<host>\. Compare states,
 not the total: chasing is ~44% of frames and nearly free. Deployed for Wub as quadpyro
 20261125-224944 (the user copies DESCENT.HOG/PIG into the folder; never staged).
+
+## Target: Voodoo reference (user's 2024 capture, youtu.be/fQ4yLng69kE at 7:11)
+Compaq Presario 7222 (1996): Pentium 200 MMX **OverDrive** (upgrade chip with its own voltage
+regulator in an older board without split-voltage support), S3 Trio64V+ 2MB + 3dfx Voodoo 4MB,
+Win95 OSR2.5, Descent 1 (3dfx). Not quite like for like with Wub (native P200MMX on a Full Yes
+430VX): same core, older board, so Wub's bus/cache may be a little quicker. FPS read off the
+in-game counter in the capture (shipped short sequence):
+| part | fps |
+|---|---|
+| gameplay just before the exit | ~59 (capped) |
+| tunnel flythrough (cockpit, wall explosions) | 39-47 |
+| hand-over to the outside view | 6-12 for ~1 s (looks like a load stall) |
+| outside: ship emerging, mine blast | 17-30 |
+| stopped: far shot of hill and Earth | 35-36 ("level end" target) |
+User (2026-11-25): getting close to these, especially ~35 fps at level end, would be "very good shape".
