@@ -1,0 +1,33 @@
+/* QuadPyro native renderer (NV1): the level 1 end sequence drawn as NV1 quadratic patches.
+   Built from scratch for the NV1; the Parallax code decides WHAT is on screen and in which order
+   (render list, painter's order, the sequence), not how it is drawn. See nr.c for the design. */
+#ifndef QP_NR_H
+#define QP_NR_H
+#include "endseq.h"
+
+typedef struct {
+	double density;		/* texels per screen pixel along each axis (0.5 = Descent's 320x200 detail at 640x480) */
+	double depth_ratio;	/* max far/near depth along a patch axis before that axis is split */
+	double grow;		/* px each patch's edge is pushed out (covers sub-pixel cracks between neighbours) */
+	double flat_px;		/* patches whose 5 midpoints lie within this of a bilinear quad go as BTex */
+	int curves;		/* smooth mine panels that meet at less than curve_deg */
+	double curve_deg;
+	int cull_terrain;
+	int dynlight;		/* 1: the original's object lights (ship, explosions) on the walls, relit when they change; 0: level light only */
+	int sky_clear;		/* clear the sky each outside frame (else only where nothing else draws: never) */
+} nr_opts;
+
+typedef struct {
+	int sides, side_patches, terrain_patches, model_pieces, sprites, stars;
+	int splits, culled, bakes;
+	double bake_ms;		/* texture baking done this frame (first sight of a side / model face) */
+} nr_stats;
+extern nr_stats Nrs;
+
+void nr_defaults(nr_opts *o);
+int nr_init(qscene *sc, const nr_opts *o);	/* after nvd_init: geometry, terrain textures, cockpit tiles */
+void nr_frame(qscene *sc, const qendseq_opts *eo, const nr_opts *o);	/* draws and flips */
+/* the static mine from a free camera (tools / checks): whole window, no cockpit */
+void nr_frame_free(qscene *sc, vec3 eye, const mat3 *view, int outside, const nr_opts *o);
+
+#endif

@@ -112,6 +112,22 @@ static void build_segment_list(const sw_view *vw, int start, int max)
 	}
 }
 
+int render_list(const sw_view *vw, int start_seg, int max, const int **list)
+{
+	if (dl_size < Mine.num_vertices) {
+		free(Dynamic_light); free(visited); free(vstamp);
+		vstamp = (int *)qp_alloc(Mine.num_vertices * sizeof(int));
+		Dynamic_light = (double *)qp_alloc(Mine.num_vertices * sizeof(double));
+		visited = (unsigned char *)qp_alloc(Mine.num_segments + 1);
+		dl_size = Mine.num_vertices;
+	}
+	*list = Render_list;
+	if (start_seg < 0 || start_seg >= Mine.num_segments) return 0;
+	build_segment_list(vw, start_seg, max > 0 && max < MAX_RENDER_SEGS ? max : MAX_RENDER_SEGS);
+	return N_render_segs;
+}
+int render_side_drawn(int seg, int side) { return side_is_solid(&Mine.segments[seg], side); }
+
 /* LIGHTING.C set_dynamic_light / apply_light */
 static void set_dynamic_light(const qrender_opts *o, int frame)
 {
@@ -146,6 +162,15 @@ static void set_dynamic_light(const qrender_opts *o, int frame)
 		}
 	}
 }
+
+void render_list_light(void)
+{
+	qrender_opts o;
+	static int frame;
+	memset(&o, 0, sizeof(o));
+	set_dynamic_light(&o, frame++);
+}
+double render_vertex_light(int vn) { return Dynamic_light && vn >= 0 && vn < dl_size ? Dynamic_light[vn] : 0; }
 
 static void render_side(sw_view *vw, int seg, int s, const qrender_opts *o)
 {

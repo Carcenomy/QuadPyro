@@ -481,6 +481,23 @@ void endseq_render(sw_view *vw, qscene *sc, const qscene_opts *so, const qendseq
 	if (cockpit) sw_bitmap_2d(vw, cockpit);
 }
 
+void endseq_view(qendview *ev, const qendseq_opts *eo)
+{
+	const qobj *v = &Objects[E.viewer];
+	ev->state = E.state;
+	ev->mode = E.state >= EL_LOOKBACK ? CM_LETTERBOX : eo->cockpit_mode;
+	ev->eye = v->pos;
+	ev->view = v->orient;
+	if (v->type == OBJ_PLAYER) ev->eye = vscale_add(ev->eye, v->orient.fvec, v->size * 3 / 4);
+	if (E.state == EL_LOOKBACK) {
+		mat3 head = angles_2_matrix(0, 0, 0x7fff / 65536.0);
+		ev->view = mmul(&v->orient, &head);
+	}
+	ev->viewer_seg = v->segnum;
+	ev->player = &Objects[E.player];
+	ev->ext_expl = E.ext_expl_playing ? &E.external_explosion : NULL;
+}
+
 int endseq_state(void) { return E.state; }
 double endseq_time(void) { return E.time; }
 const char *endseq_state_name(void)

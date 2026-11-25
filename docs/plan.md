@@ -122,3 +122,30 @@ divide + floor() + % costs ~4 us per drawn pixel on the P200 (render scales ~4.5
 Present: DirectDraw 8bpp worked on Wub at both sizes (320x200x8 1:1, 640x480x8 1:1): 5.0 / 24.1 ms
 (~12.7 MB/s). GDI: 15.8 / 34.5 ms. Texels per frame (NV1 workload, counted): flythrough 33k / 60k,
 outside 99k / 268k, stopped 74k / 215k at 320x200 / 640x480.
+
+## NV1 native renderer (2026-11-26): src/nr.c, nvdev.c, ntex.c, nmain.c
+Built from scratch for the NV1 (not a port of RENDER.C). out\quadpyro.exe runs it in software
+simulation (-nvsim, frames + workload counts on any PC); out\qpnv1.exe (/DQP_NV1, NVLIB; imports
+NVAPI.dll from the NV1 driver, like duke3d_nv1.exe) runs it on the card (-nv1). Bench:
+tools\runnv1.bat on Wub -> results\<host>\quadpyro_nv1_*.log (per state: fps, period, CPU in draw
+calls via RDTSC, wait for the card, relight ms, QTex/BTex counts, texels, fill, cost-model ms).
+- Every surface is a 3x3 quadratic patch (QTex), flat ones go as BTex. Mine sides curve where panels
+  meet at under 20 deg (Hermite edge midpoints from the neighbouring panel edges): the exit tunnel's
+  incline rounds off. Terrain = 2x2-cell patches through the heightfield's own vertices.
+- Splits only along the axis whose depth ratio exceeds 1.5 (perspective), culls pieces outside the
+  frustum or facing away at every split level, texel count per axis from screen size (rip-maps,
+  0.5 texels/px default), light baked into stored texels.
+- Cockpit and letterbox bars drawn into both buffers once; 3D clipped to its window after that.
+- With the camera still in the tunnel in outside states: outside drawn clipped to the exit
+  opening's screen box, then the tunnel over the full window (2x2 hill patches are culled whole,
+  their back sides would otherwise land on the tunnel).
+
+### FINDING: "static light only" makes the escape tunnel black
+The tunnel's level (static) light is ~0.016 of full on every corner of segments 274-284: in the
+original the tunnel is lit only by object lights (the ship's own glow, the wall explosions,
+LIGHTING.C set_dynamic_light). Option d as decided left it pitch black in the sim. So the NV1
+renderer now relights a side only when one of its corners' light changes (static + object light,
+quantised to quarter fade rows), with an integer loop over a stored palette-index image (one fade
+lookup per texel) and lazy rebuild of its reduced levels. Sim: ~47 sides relit per frame, 0.38 ms
+per frame on the build PC; Wub's figure is the bench's relight column. -staticlight keeps the
+decided level-light-only mode; runnv1.bat benches both. Default = dynamic until the user decides.

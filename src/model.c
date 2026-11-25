@@ -18,6 +18,8 @@ typedef struct {
 	vec3 eye_m, fwd_m;		/* eye position and view forward in model space */
 	double light;
 	int faces;
+	int modelnum;
+	const model_emitter *em;
 } mctx;
 
 static int rd16(const ubyte *p) { return p[0] | (p[1] << 8); }
@@ -53,7 +55,8 @@ static void walk(mctx *c, const ubyte *d, int o, vec3 off, int depth)
 				vec3 p[32];
 				int i;
 				for (i = 0; i < n && i < 32; i++) p[i] = pts_view[rd16(d + o + 30 + i * 2)];
-				sw_flat_view(c->vw, p, n, rd16(d + o + 28));
+				if (c->em) c->em->flat(c->em->ctx, p, n, rd16(d + o + 28));
+				else sw_flat_view(c->vw, p, n, rd16(d + o + 28));
 				c->faces++;
 			}
 			o += 30 + ((n & ~1) + 1) * 2;
@@ -72,7 +75,8 @@ static void walk(mctx *c, const ubyte *d, int o, vec3 off, int depth)
 					v[i].v = FIX2D(rd32(uvl + i * 12 + 4));
 					v[i].l = l;
 				}
-				sw_tmap_view(c->vw, v, n, model_texture(c->pm, rd16(d + o + 28)), 1);
+				if (c->em) c->em->tmap(c->em->ctx, v, n, model_texture(c->pm, rd16(d + o + 28)), (c->modelnum << 20) ^ o);
+				else sw_tmap_view(c->vw, v, n, model_texture(c->pm, rd16(d + o + 28)), 1);
 				c->faces++;
 			}
 			o += 30 + ((n & ~1) + 1) * 2 + n * 12;
@@ -131,13 +135,18 @@ static void init_flat_colours(qpolymodel *pm, ubyte *d, int o, int depth)
 
 int draw_polygon_model(sw_view *vw, int modelnum, vec3 pos, const mat3 *orient, double light)
 {
+	return draw_polygon_model_ex(vw, modelnum, pos, orient, light, NULL);
+}
+
+int draw_polygon_model_ex(sw_view *vw, int modelnum, vec3 pos, const mat3 *orient, double light, const model_emitter *em)
+{
 	mctx c;
 	qpolymodel *pm;
 	if (modelnum < 0 || modelnum >= Pig.n_polymodels) return 0;
 	pm = &Pig.models[modelnum];
 	if (!flatcol_init[modelnum]) { flatcol_init[modelnum] = 1; init_flat_colours(pm, pm->data, 0, 0); }
 	memset(&c, 0, sizeof(c));
-	c.vw = vw; c.pm = pm; c.pos = pos; c.orient = *orient; c.light = light;
+	c.vw = vw; c.pm = pm; c.pos = pos; c.orient = *orient; c.light = light; c.modelnum = modelnum; c.em = em;
 	c.eye_m = vrotate(vsub(vw->pos, pos), orient);
 	c.fwd_m = vrotate(vw->orient.fvec, orient);
 	walk(&c, pm->data, 0, v3(0, 0, 0), 0);

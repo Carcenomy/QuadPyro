@@ -14,6 +14,16 @@ typedef struct {
 int endseq_start(qscene *sc);			/* 0 if the level has no usable exit tunnel */
 int endseq_frame(qscene *sc, double dt);	/* 0 when the sequence has finished */
 void endseq_render(sw_view *vw, qscene *sc, const qscene_opts *so, const qendseq_opts *eo);
+/* what the current frame shows (endseq_render's camera and mode), for other renderers */
+typedef struct {
+	int state, mode;		/* EL_*, CM_* */
+	vec3 eye;
+	mat3 view;
+	int viewer_seg;
+	const qobj *player;
+	const qobj *ext_expl;		/* the mine blast, or NULL */
+} qendview;
+void endseq_view(qendview *ev, const qendseq_opts *eo);
 int endseq_state(void);
 const char *endseq_state_name(void);
 double endseq_time(void);

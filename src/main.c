@@ -9,6 +9,10 @@
    the render size, else 640x480x8 or x16 scaled; present.c, ddraw.log), or with -gdi (or if
    DirectDraw fails) a 640x480 GDI popup. Render (software) and present are timed per state with QueryPerformanceCounter and written to
    results\<computer>\quadpyro_bench_<W>x<H>_<stamp>.log next to the exe. Esc aborts.
+   Native NV1 renderer (nr.c): -nv1 (qpnv1.exe on the card) or -nvsim (software simulation of the NV1's
+   patches), with -bench (timedemo, results\<computer>\quadpyro_nv1_*.log), -play DIR (sim frames),
+   or a fixed -view (sim, -dump file.bmp). Tuning: -dens texels/px (0.5), -ratio depth (1.5), -grow px
+   (0.5), -flat px (0.4), -curvedeg deg (20), -nocurves, -noskyclear, -staticlight (level light only; default: dynamic), -single (NV1 single-buffered).
    -quirk: copy the original's software-renderer quirks (terrain light averaging, every-other-vertex
    dynamic light). Keys: P plays the sequence in real time, arrows turn, W/S/A/D/R/F move, Q/E roll,
    1-6 fixed views, X toggles the destroyed exit, C toggles the cockpit, F12 dumps, Esc quits. */
@@ -20,6 +24,7 @@
 #include "endseq.h"
 #include "segs.h"
 #include "present.h"
+#include "nmain.h"
 
 #ifndef INVALID_FILE_ATTRIBUTES
 #define INVALID_FILE_ATTRIBUTES ((DWORD)-1)	/* not in the VC6 headers */
@@ -279,12 +284,26 @@ static int bench(double dt, int want_dd)
 int main(int argc, char **argv)
 {
 	const char *hog = NULL, *pig = NULL, *dump = NULL, *playdir = NULL;
-	int dobench = 0, want_dd = 1;
+	int dobench = 0, want_dd = 1, native = 0, single = 0;
+	nr_opts no;
 	int level = 1, w = 320, h = 200, v = 1, i, every = 15;
 	double dt = 1.0 / 30;
 	char rdl[16];
+	nr_defaults(&no);
 	for (i = 1; i < argc; i++) {
-		if (!strcmp(argv[i], "-hog") && i + 1 < argc) hog = argv[++i];
+		if (!strcmp(argv[i], "-nvsim")) native = 1;
+		else if (!strcmp(argv[i], "-nv1")) native = 2;
+		else if (!strcmp(argv[i], "-single")) single = 1;
+		else if (!strcmp(argv[i], "-dens") && i + 1 < argc) no.density = atof(argv[++i]);
+		else if (!strcmp(argv[i], "-ratio") && i + 1 < argc) no.depth_ratio = atof(argv[++i]);
+		else if (!strcmp(argv[i], "-grow") && i + 1 < argc) no.grow = atof(argv[++i]);
+		else if (!strcmp(argv[i], "-flat") && i + 1 < argc) no.flat_px = atof(argv[++i]);
+		else if (!strcmp(argv[i], "-curvedeg") && i + 1 < argc) no.curve_deg = atof(argv[++i]);
+		else if (!strcmp(argv[i], "-nocurves")) no.curves = 0;
+		else if (!strcmp(argv[i], "-noskyclear")) no.sky_clear = 0;
+		else if (!strcmp(argv[i], "-staticlight")) no.dynlight = 0;
+		else if (!strcmp(argv[i], "-dynlight")) no.dynlight = 1;
+		else if (!strcmp(argv[i], "-hog") && i + 1 < argc) hog = argv[++i];
 		else if (!strcmp(argv[i], "-pig") && i + 1 < argc) pig = argv[++i];
 		else if (!strcmp(argv[i], "-level") && i + 1 < argc) level = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "-size") && i + 1 < argc) sscanf(argv[++i], "%dx%d", &w, &h);
@@ -312,6 +331,12 @@ int main(int argc, char **argv)
 	if (!game_load(rdl)) fprintf(stderr, "warning: %s game data did not load cleanly (see quadpyro.log)\n", rdl);
 	if (!scene_load(&sc, level, &opts)) { fprintf(stderr, "cannot load the exit scene (see quadpyro.log)\n"); return 1; }
 	sw_init(&vw, w, h);
+	if (native) {	/* the NV1 renderer (nr.c): -nv1 on the card, -nvsim in software */
+		if (dobench) return native_bench(&sc, &eopts, &no, native == 2, single, dt);
+		if (playdir) return native_play(&sc, &eopts, &no, playdir, every, dt);
+		set_view(v);
+		return native_dump(&sc, cam_pos, &cam_orient, view_mode == 0, &no, dump ? dump : "nv_view.bmp");
+	}
 	if (playdir) return play_to_dir(playdir, every, dt);
 	if (dobench) return bench(dt, want_dd);
 	set_view(v);
