@@ -30,7 +30,10 @@ typedef struct {
 
 int scene_load(qscene *sc, int level, const qscene_opts *o);
 vec3 terrain_point(const qscene *sc, int i, int j);
-void render_external_scene(sw_view *vw, qscene *sc, const qscene_opts *o);
+/* mine: if not NULL, the tunnel is drawn into the terrain as TERRAIN.C draw_cell does (render_mine from
+   the exit segment once the four cells around the exit point are down, nearer cells over it) */
+struct qrender_opts_s;
+void render_external_scene(sw_view *vw, qscene *sc, const qscene_opts *o, const struct qrender_opts_s *mine);
 void render_mine_brute(sw_view *vw, double radius);	/* stand-in check: all solid sides within radius, far to near */
 
 #endif

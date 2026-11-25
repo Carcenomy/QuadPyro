@@ -66,7 +66,11 @@ static void render(void)
 	}
 	sw_set_window(&vw, 0, 0, vw.w, vw.h);
 	sw_set_camera(&vw, cam_pos, &cam_orient, 1.0);
-	if (view_mode == 0) render_external_scene(&vw, &sc, &opts);
+	if (view_mode == 0) {
+		qrender_opts ro;
+		ro.flash_scale = 1; ro.headlight = 0; ro.light_quirk = eopts.light_quirk; ro.max_segs = QP_EXT_MINE_SEGS;
+		render_external_scene(&vw, &sc, &opts, &ro);
+	}
 	else {
 		qrender_opts ro;
 		int s = find_point_seg(cam_pos, sc.exit_seg);

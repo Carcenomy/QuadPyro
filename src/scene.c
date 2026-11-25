@@ -7,6 +7,7 @@
 #include <math.h>
 #include "scene.h"
 #include "model.h"
+#include "render.h"
 
 #define GRID_SCALE 40.0		/* i2f(2*20) */
 #define HEIGHT_SCALE 1.0	/* f1_0 */
@@ -211,9 +212,9 @@ static void draw_tri(sw_view *vw, const qscene *sc, const qscene_opts *o, vec3 p
 	sw_tmap(vw, v, 3, &sc->terrain_bm, 1);
 }
 
-static void render_terrain(sw_view *vw, const qscene *sc, const qscene_opts *o)
+static void render_terrain(sw_view *vw, const qscene *sc, const qscene_opts *o, const qrender_opts *mine)
 {
-	int i, j, n = 0, nc = (sc->grid_h - 1) * (sc->grid_w - 1);
+	int i, j, n = 0, nc = (sc->grid_h - 1) * (sc->grid_w - 1), org_i = sc->exit_bmy, org_j = sc->exit_bmx, mine_tiles_drawn = 0;
 	cellord *ord = (cellord *)qp_alloc(nc * sizeof(cellord));
 #define LV(a, b) (sc->light[(a) * sc->grid_w + (b)])
 	for (i = 0; i < sc->grid_h - 1; i++)
@@ -237,12 +238,22 @@ static void render_terrain(sw_view *vw, const qscene *sc, const qscene_opts *o)
 		t2[1][0] = (i + 1) / 4.0; t2[1][1] = (j + 1) / 4.0; t2[1][2] = LV(i + 1, j + 1);
 		t2[2][0] = (i + 1) / 4.0; t2[2][1] = j / 4.0; t2[2][2] = LV(i + 1, j);
 		draw_tri(vw, sc, o, p1, p2, p3, t2);
+		/* TERRAIN.C draw_cell: the tunnel goes into the hill at the exit point. Once the four cells
+		   around it are drawn, render the mine from the exit segment; nearer cells then cover it */
+		if (i == org_i && j == org_j) mine_tiles_drawn |= 1;
+		if (i == org_i - 1 && j == org_j) mine_tiles_drawn |= 2;
+		if (i == org_i && j == org_j - 1) mine_tiles_drawn |= 4;
+		if (i == org_i - 1 && j == org_j - 1) mine_tiles_drawn |= 8;
+		if (mine_tiles_drawn == 0xf) {
+			if (mine) render_mine(vw, sc->exit_seg, mine);
+			mine_tiles_drawn = -1;
+		}
 	}
 #undef LV
 	free(ord);
 }
 
-void render_external_scene(sw_view *vw, qscene *sc, const qscene_opts *o)
+void render_external_scene(sw_view *vw, qscene *sc, const qscene_opts *o, const qrender_opts *mine)
 {
 	sw_clear(vw, 0);
 	draw_stars(vw, sc);
@@ -251,7 +262,7 @@ void render_external_scene(sw_view *vw, qscene *sc, const qscene_opts *o)
 		vec3 top = vadd(p, vrotate(sc->satellite_upvec, &vw->orient));
 		if (p.z > 0) draw_rod_tmap(vw, &sc->satellite_bm, p, sc->satellite_size, top, sc->satellite_size, 1.0);
 	}
-	render_terrain(vw, sc, o);
+	render_terrain(vw, sc, o, mine);
 	{	/* draw_exit_model */
 		vec3 pos = vscale_add(sc->mine_exit_point, sc->mine_exit_orient.fvec, 15.0);
 		draw_polygon_model(vw, sc->mine_destroyed ? Pig.destroyed_exit_model : Pig.exit_model, pos, &sc->mine_exit_orient, 1.0);

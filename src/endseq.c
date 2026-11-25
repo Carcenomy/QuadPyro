@@ -470,7 +470,10 @@ void endseq_render(sw_view *vw, qscene *sc, const qscene_opts *so, const qendseq
 		ro.flash_scale = E.flash_scale; ro.headlight = eo->headlight; ro.light_quirk = eo->light_quirk; ro.max_segs = 0;
 		render_mine(vw, start >= 0 ? start : v->segnum, &ro);
 	} else {
-		render_external_scene(vw, sc, so);
+		qrender_opts ro;	/* the tunnel inside the hill (TERRAIN.C draw_cell -> render_mine(exit_segnum)) */
+		ro.flash_scale = E.flash_scale; ro.headlight = 0; ro.light_quirk = eo->light_quirk;
+		ro.max_segs = QP_EXT_MINE_SEGS;
+		render_external_scene(vw, sc, so, &ro);
 		if (E.ext_expl_playing) render_object(vw, &E.external_explosion, 1.0);
 		render_object(vw, &Objects[E.player], 1.0);	/* Lighting_on = 0 */
 	}
