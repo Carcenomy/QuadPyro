@@ -94,8 +94,9 @@ not the total: chasing is ~44% of frames and nearly free. Deployed for Wub as qu
 ## Target: Voodoo reference (user's 2024 capture, youtu.be/fQ4yLng69kE at 7:11)
 Compaq Presario 7222 (1996): Pentium 200 MMX **OverDrive** (upgrade chip with its own voltage
 regulator in an older board without split-voltage support), S3 Trio64V+ 2MB + 3dfx Voodoo 4MB,
-Win95 OSR2.5, Descent 1 (3dfx). Not quite like for like with Wub (native P200MMX on a Full Yes
-430VX): same core, older board, so Wub's bus/cache may be a little quicker. FPS read off the
+Win95 OSR2.5, Descent 1 (3dfx). Not like for like with Wub (native P200MMX on a Full Yes 430VX):
+same CPU core, but per the user Wub is architecturally far stronger (faster cache, stronger
+chipset). So the CPU side favours Wub; the gap to close is the graphics card. FPS read off the
 in-game counter in the capture (shipped short sequence):
 | part | fps |
 |---|---|
