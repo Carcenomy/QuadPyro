@@ -72,3 +72,8 @@ cost ~4-8 us (BTex) / ~18-19 us (QTex), curved QTex ~2x flat; CPU bake ~0.5 us/s
 2. NV1 backend behind the same draw calls, once the lighting option is chosen.
 3. Player flight + collision (physics, FVI with radius) for free play in the mine.
 4. Sound/music (the user's NV1 audio path is the Win95 reason).
+
+## DECISION 2026-11-25 (user): lighting = whatever is fastest
+"I don't actually recall the walls lighting up ... in the original either", so the NV1 build uses
+static light only, baked into cached textures at load (option d). No headlight, no explosion light
+on walls, no per-frame bakes. The stand-in keeps dynamic light for reference.
