@@ -4,6 +4,10 @@
    -view: out, lookback, planet, high, tunnel, level (fixed cameras; -dump renders one and exits).
    -play DIR: runs the end-level sequence on the fixed time step (-dt, default 1/30 s) and writes
    every Nth frame to DIR\seq_NNNNN.bmp, then exits; seq.log there lists time and state per frame.
+   -bench: timedemo of the end-level sequence for a software baseline (Wub): every frame on the fixed
+   time step is rendered and shown in a 640x480 popup window as fast as possible; render (software)
+   and present (GDI StretchDIBits) are timed per state with QueryPerformanceCounter and written to
+   results\<computer>\quadpyro_bench_<W>x<H>_<stamp>.log next to the exe. Esc aborts.
    -quirk: copy the original's software-renderer quirks (terrain light averaging, every-other-vertex
    dynamic light). Keys: P plays the sequence in real time, arrows turn, W/S/A/D/R/F move, Q/E roll,
    1-6 fixed views, X toggles the destroyed exit, C toggles the cockpit, F12 dumps, Esc quits. */
@@ -175,9 +179,112 @@ static int play_to_dir(const char *dir, int every, double dt)
 	return 0;
 }
 
+static double qpc_ms(void)
+{
+	static LARGE_INTEGER f;
+	LARGE_INTEGER c;
+	if (!f.QuadPart) QueryPerformanceFrequency(&f);
+	QueryPerformanceCounter(&c);
+	return (double)c.QuadPart * 1000.0 / (double)f.QuadPart;
+}
+
+static LRESULT CALLBACK bench_wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
+{
+	if (msg == WM_KEYDOWN && wp == VK_ESCAPE) { PostQuitMessage(0); return 0; }
+	if (msg == WM_PAINT) { PAINTSTRUCT ps; BeginPaint(h, &ps); EndPaint(h, &ps); return 0; }
+	return DefWindowProcA(h, msg, wp, lp);
+}
+
+/* -bench: see the header. Software baseline for the NV1 backend to beat. */
+static int bench(double dt)
+{
+	enum { NS = 8 };
+	double rms[NS], pms[NS], mx[NS], texels[NS], polys[NS], t0, t1, t2, tstart, tend, ttot = 0, rtot = 0, ptot = 0;
+	int nfr[NS], frame = 0, aborted = 0, k;
+	char host[64], dir[MAX_PATH], path[MAX_PATH];
+	DWORD hl = sizeof(host);
+	SYSTEMTIME st;
+	WNDCLASSA wc;
+	HWND hw;
+	HDC dc;
+	BITMAPINFO bi;
+	FILE *f;
+	MSG msg;
+	for (k = 0; k < NS; k++) { rms[k] = pms[k] = mx[k] = texels[k] = polys[k] = 0; nfr[k] = 0; }
+	if (!GetComputerNameA(host, &hl)) strcpy(host, "UNKNOWN");
+	memset(&wc, 0, sizeof(wc));
+	wc.lpfnWndProc = bench_wndproc; wc.hInstance = GetModuleHandle(NULL); wc.lpszClassName = "QuadPyroBench";
+	wc.hCursor = NULL; wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
+	RegisterClassA(&wc);
+	hw = CreateWindowA("QuadPyroBench", "QuadPyro bench", WS_POPUP | WS_VISIBLE, 0, 0, 640, 480, NULL, NULL, wc.hInstance, NULL);
+	if (!hw) { fprintf(stderr, "bench: no window\n"); return 1; }
+	ShowCursor(FALSE);
+	dc = GetDC(hw);
+	memset(&bi, 0, sizeof(bi));
+	bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
+	bi.bmiHeader.biWidth = vw.w; bi.bmiHeader.biHeight = -vw.h;
+	bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32; bi.bmiHeader.biCompression = BI_RGB;
+	if (!endseq_start(&sc)) { fprintf(stderr, "no exit sequence for this level (see quadpyro.log)\n"); return 1; }
+	view_mode = 2;
+	tstart = qpc_ms();
+	for (;;) {
+		int more, s = endseq_state();
+		while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
+			if (msg.message == WM_QUIT) aborted = 1;
+			TranslateMessage(&msg); DispatchMessageA(&msg);
+		}
+		if (aborted) break;
+		if (s < 0 || s >= NS) s = 0;
+		t0 = qpc_ms();
+		render();
+		t1 = qpc_ms();
+		StretchDIBits(dc, 0, 0, 640, 480, 0, 0, vw.w, vw.h, vw.pix, &bi, DIB_RGB_COLORS, SRCCOPY);
+		GdiFlush();
+		t2 = qpc_ms();
+		nfr[s]++; rms[s] += t1 - t0; pms[s] += t2 - t1;
+		if (t2 - t0 > mx[s]) mx[s] = t2 - t0;
+		texels[s] += vw.tex_needed; polys[s] += vw.tpolys;
+		more = endseq_frame(&sc, dt);
+		frame++;
+		if (!more || frame > 60 * 60 * 5) break;
+	}
+	tend = qpc_ms();
+	ReleaseDC(hw, dc);
+	ShowCursor(TRUE);
+	DestroyWindow(hw);
+	CreateDirectoryA("results", NULL);
+	sprintf(dir, "results\\%s", host);
+	CreateDirectoryA(dir, NULL);
+	GetLocalTime(&st);
+	sprintf(path, "%s\\quadpyro_bench_%dx%d_%04d%02d%02d-%02d%02d%02d.log", dir, vw.w, vw.h,
+		st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+	f = fopen(path, "w");
+	if (!f) f = stdout;
+	fprintf(f, "quadpyro -bench host=%s render=%dx%d shown=640x480 GDI dt=%.4f cockpit=%s quirk=%d build=%s %s%s\n",
+		host, vw.w, vw.h, dt, eopts.cockpit_mode == CM_FULL_COCKPIT ? "full" : "none", opts.light_quirk, __DATE__, __TIME__,
+		aborted ? " ABORTED" : "");
+	fprintf(f, "state        frames  fps     frame_ms render_ms present_ms max_ms  texpolys texels\n");
+	for (k = 0; k < NS; k++) {
+		double n = nfr[k], fr;
+		if (!nfr[k]) continue;
+		fr = (rms[k] + pms[k]) / n;
+		fprintf(f, "%-12s %6d  %6.2f  %8.2f %9.2f %10.2f %7.1f %8.1f %7.0f\n", k == 0 ? "off" :
+			k == EL_FLYTHROUGH ? "flythrough" : k == EL_LOOKBACK ? "lookback" : k == EL_OUTSIDE ? "outside" :
+			k == EL_STOPPED ? "stopped" : k == EL_PANNING ? "panning" : k == EL_CHASING ? "chasing" : "?",
+			nfr[k], fr > 0 ? 1000.0 / fr : 0.0, fr, rms[k] / n, pms[k] / n, mx[k], polys[k] / n, texels[k] / n);
+		rtot += rms[k]; ptot += pms[k];
+	}
+	ttot = tend - tstart;
+	fprintf(f, "total        %6d  %6.2f  (wall %.2f s; render %.2f ms/frame, present %.2f ms/frame; sequence %.2f s of game time)\n",
+		frame, ttot > 0 ? frame * 1000.0 / ttot : 0.0, ttot / 1000.0, frame ? rtot / frame : 0.0, frame ? ptot / frame : 0.0, frame * dt);
+	if (f != stdout) { fclose(f); printf("bench: %s\n", path); }
+	return aborted ? 2 : 0;
+}
+
 int main(int argc, char **argv)
 {
 	const char *hog = NULL, *pig = NULL, *dump = NULL, *playdir = NULL;
+	int dobench = 0;
 	int level = 1, w = 320, h = 200, v = 1, i, every = 15;
 	double dt = 1.0 / 30;
 	char rdl[16];
@@ -191,6 +298,7 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "-every") && i + 1 < argc) every = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "-dt") && i + 1 < argc) dt = atof(argv[++i]);
 		else if (!strcmp(argv[i], "-cockpit") && i + 1 < argc) eopts.cockpit_mode = !_stricmp(argv[++i], "none") ? CM_FULL_SCREEN : CM_FULL_COCKPIT;
+		else if (!strcmp(argv[i], "-bench")) dobench = 1;
 		else if (!strcmp(argv[i], "-quirk")) opts.light_quirk = eopts.light_quirk = 1;
 		else if (!strcmp(argv[i], "-nocull")) opts.cull_terrain = 0;
 		else if (!strcmp(argv[i], "-view") && i + 1 < argc) {
@@ -209,6 +317,7 @@ int main(int argc, char **argv)
 	if (!scene_load(&sc, level, &opts)) { fprintf(stderr, "cannot load the exit scene (see quadpyro.log)\n"); return 1; }
 	sw_init(&vw, w, h);
 	if (playdir) return play_to_dir(playdir, every, dt);
+	if (dobench) return bench(dt);
 	set_view(v);
 	render();
 	if (dump) {

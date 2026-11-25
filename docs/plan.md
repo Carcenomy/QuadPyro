@@ -77,3 +77,16 @@ cost ~4-8 us (BTex) / ~18-19 us (QTex), curved QTex ~2x flat; CPU bake ~0.5 us/s
 "I don't actually recall the walls lighting up ... in the original either", so the NV1 build uses
 static light only, baked into cached textures at load (option d). No headlight, no explosion light
 on walls, no per-frame bakes. The stand-in keeps dynamic light for reference.
+
+## DECISION 2026-11-25 (user): director's cut end sequence
+The shipped Descent 1 build defines SHORT_SEQUENCE (MAIN/ENDLEVEL.C:293), which ends the sequence
+when the "stopped" state times out; EL_PANNING and EL_CHASING (the camera chases the ship toward the
+station) are compiled out, and STATION_ENABLED is off. QuadPyro deliberately runs the full sequence
+(stopped -> panning -> chasing) by default: "let's have the director's cut", since the sequence will
+be the backbone of FirstWave's quad testing. The station model stays off, as in the source.
+
+## Software baseline (-bench, tools\runbench.bat)
+`quadpyro.exe -bench -size WxH`: timedemo of the sequence (every fixed step rendered, shown in a
+640x480 GDI popup), per-state fps / render / present / texels to results\<host>\. Compare states,
+not the total: chasing is ~44% of frames and nearly free. Deployed for Wub as quadpyro
+20261125-224944 (the user copies DESCENT.HOG/PIG into the folder; never staged).
