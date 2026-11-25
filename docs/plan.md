@@ -106,3 +106,19 @@ in-game counter in the capture (shipped short sequence):
 | outside: ship emerging, mine blast | 17-30 |
 | stopped: far shot of hill and Earth | 35-36 ("level end" target) |
 User (2026-11-25): getting close to these, especially ~35 fps at level end, would be "very good shape".
+
+## Stand-in on Wub (quadpyro 20261125-231235, -bench; 2nd DirectDraw run of each size)
+Confirms the stand-in is a correctness reference, not a software baseline: its per-pixel double
+divide + floor() + % costs ~4 us per drawn pixel on the P200 (render scales ~4.5x from 320x200 to
+640x480). The real software baseline is Descent's own renderer on Wub.
+| state | 320x200 fps (render ms) | 640x480 fps (render ms) | Voodoo fps |
+|---|---|---|---|
+| flythrough | 5.09 (191) | 1.14 (856) | 39-47 |
+| lookback | 4.32 (226) | 0.95 (1015) | (hand-over 6-12) |
+| outside | 4.44 (220) | 1.15 (848) | 17-30 |
+| stopped | 6.09 (159) | 1.69 (569) | 35-36 |
+| panning | 7.49 (129) | 2.27 (417) | - (cut in the shipped game) |
+| chasing | 26.67 (32) | 14.71 (44) | - |
+Present: DirectDraw 8bpp worked on Wub at both sizes (320x200x8 1:1, 640x480x8 1:1): 5.0 / 24.1 ms
+(~12.7 MB/s). GDI: 15.8 / 34.5 ms. Texels per frame (NV1 workload, counted): flythrough 33k / 60k,
+outside 99k / 268k, stopped 74k / 215k at 320x200 / 640x480.
