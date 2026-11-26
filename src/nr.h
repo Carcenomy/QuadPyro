@@ -31,6 +31,7 @@ extern const char *const Nr_prof_names[NR_P_N];
 
 void nr_defaults(nr_opts *o);
 int nr_init(qscene *sc, const nr_opts *o);	/* after nvd_init: geometry, terrain textures, cockpit tiles */
+void nr_prepare_sequence(qscene *sc, const qendseq_opts *eo, double dt);	/* after endseq_start: dry run, walls shown + models prepared */
 void nr_prepare_objects(void);	/* after endseq_start: the sequence's models prepared at load */
 void nr_frame(qscene *sc, const qendseq_opts *eo, const nr_opts *o);	/* draws and flips */
 /* the static mine from a free camera (tools / checks): whole window, no cockpit */

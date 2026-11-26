@@ -551,7 +551,12 @@ static void draw_side_x(int seg, int s)
 	int k;
 	if (vdot(vsub(cam.pos, ns->g[0]), n) <= 0) return;	/* back face (planar test, like the original) */
 	if (ns->dead) return;
-	if (!ns->tex && !prepare_side(ns, seg, s)) { ns->dead = 1; return; }
+	if (!ns->tex) {	/* not prepared at load (the dry run missed it): counted as a bake */
+		double t0 = now_ms();
+		if (!prepare_side(ns, seg, s)) { ns->dead = 1; return; }
+		Nrs.bakes++; Nrs.bake_ms += now_ms() - t0;
+		qp_log("nr: side %d/%d prepared on first sight\n", seg, s);
+	}
 	for (k = 0; k < 4; k++) {	/* MAX_LIGHT 1.0 */
 		double l = ns->nolight ? 1.0 : ns->sl[k] + render_vertex_light(ns->vn[k]);	/* level light + the original's object lights */
 		ns->key[k] = l >= 1.0 ? 127 : l <= 0 ? 0 : (int)(l * 128.0);
@@ -1120,6 +1125,51 @@ static void draw_cockpit(int all)
 }
 
 /* ======================= frame ======================= */
+static void set_camera(vec3 eye, const mat3 *view, int x, int y, int w, int h);
+
+/* After endseq_start: play the whole sequence once without drawing, recording every segment a render
+   list reaches (full window: a superset of the cockpit / letterbox / exit-opening windows), prepare
+   only those segments' walls, then restart the sequence (endseq_start clears all state and reseeds,
+   so the real run is identical). Keeps memory to what is shown: Wub has 32 MB. Walls the dry run
+   missed would still be prepared on first sight. */
+void nr_prepare_sequence(qscene *sc, const qendseq_opts *eo, double dt)
+{
+	double t0 = now_ms(), b0 = Ntex_bytes;
+	unsigned char *seen = (unsigned char *)qp_alloc(Mine.num_segments);
+	int frames = 0, segs = 0, n = 0, sg, sd, k;
+	for (;;) {
+		qendview ev;
+		const int *list;
+		int start, max = 0, cnt;
+		endseq_view(&ev, eo);
+		set_camera(ev.eye, &ev.view, 0, 0, nvd_width(), nvd_height());
+		start = find_point_seg(ev.eye, ev.viewer_seg >= 0 ? ev.viewer_seg : sc->exit_seg);
+		if (ev.state >= EL_OUTSIDE) {	/* in the tunnel still, or the mine through the exit */
+			if (start < 0) start = sc->exit_seg;
+			max = QP_EXT_MINE_SEGS;
+		}
+		if (start >= 0) {
+			cnt = render_list(&cam, start, max, &list);
+			for (k = 0; k < cnt; k++) seen[list[k]] = 1;
+		}
+		frames++;
+		if (!endseq_frame(sc, dt) || frames > 60 * 60 * 5) break;
+	}
+	for (sg = 0; sg < Mine.num_segments; sg++) {
+		if (!seen[sg]) continue;
+		segs++;
+		for (sd = 0; sd < 6; sd++)
+			if (render_side_drawn(sg, sd)) {
+				nside *ns = &Sides[sg * 6 + sd];
+				if (!ns->tex && !ns->dead) { if (prepare_side(ns, sg, sd)) n++; else ns->dead = 1; }
+			}
+	}
+	free(seen);
+	endseq_start(sc);
+	qp_log("nr: dry run %d frames: %d segments seen, %d sides prepared (%.0f KB) in %.0f ms\n", frames, segs, n, (Ntex_bytes - b0) / 1024, now_ms() - t0);
+	nr_prepare_objects();
+}
+
 /* after endseq_start (the player's ship and the sequence's objects exist from then on): their models'
    faces prepared now, not on first sight at the cockpit -> exterior changeover */
 void nr_prepare_objects(void)
@@ -1141,19 +1191,6 @@ int nr_init(qscene *sc, const nr_opts *o)
 	memcpy(FadePad[1], Fade555, sizeof(Fade555));
 	memcpy(FadePad[33], Fade555[31], sizeof(FadePad[33]));
 	build_side_grids();
-	{	/* every solid side's texels at load, like the original's level load (none mid-sequence) */
-		double t0 = now_ms(), b0 = Ntex_bytes;
-		int sg, sd, n = 0, hist[9];
-		memset(hist, 0, sizeof(hist));
-		for (sg = 0; sg < Mine.num_segments; sg++)
-			for (sd = 0; sd < 6; sd++)
-				if (render_side_drawn(sg, sd)) {
-					nside *ns = &Sides[sg * 6 + sd];
-					if (prepare_side(ns, sg, sd)) { n++; hist[ilog2(ns->tex->w * ns->tex->h) / 2]++; } else ns->dead = 1;
-				}
-		qp_log("nr: %d sides prepared in %.0f ms, %.0f KB of index images; by size (texels, 4^k): %d %d %d %d %d %d %d %d %d\n",
-			n, now_ms() - t0, (Ntex_bytes - b0) / 1024, hist[0], hist[1], hist[2], hist[3], hist[4], hist[5], hist[6], hist[7], hist[8]);
-	}
 	build_terrain(sc);
 	build_cockpit();
 	for (i = 0; i < MAX_STARS; i++) {
