@@ -159,10 +159,18 @@ static void grow_points(float (*p)[2], int n, double g)
 }
 
 /* Draw one patch: g = 9 view-space points (col along s / texture x, row along t / texture y),
-   covering [s0,s1] x [t0,t1] of texture tx (base level). */
+   covering [s0,s1] x [t0,t1] of texture tx (base level).
+   A piece is drawn only when it lies wholly in front of the near plane and its points are within
+   the card's coordinate range (SCR_LIM: the NV1 rasterises 12-bit coordinates; beyond that they
+   wrap and a piece lands across the screen as a shard). Otherwise it is split further, below 4
+   texels too (tiny regions are resampled into a 4-texel strip), and dropped at MAX_FORCE_DEPTH. */
+#define SCR_LIM 2000.0f
+#define MAX_FORCE_DEPTH 10
+static u16 tiny[256 * 256];
+
 /* face: +1 / -1 = which way the grid's quadrant normals vnormal(p00, p01, p10) face the viewer
-   (single-sided surface: pieces wholly turned away are dropped, at every subdivision level, which
-   also keeps the underside of the hill from being drawn when the camera is in the tunnel); 0 = two-sided */
+   (single-sided surface: pieces wholly turned away are dropped, at every subdivision level);
+   0 = two-sided */
 static int backfacing(const vec3 *g, int face)
 {
 	int c, r;
@@ -175,10 +183,19 @@ static int backfacing(const vec3 *g, int face)
 	return 1;
 }
 
+static int out_of_range(const float (*p)[2], int n)
+{
+	int k;
+	for (k = 0; k < n; k++)
+		if (p[k][0] < -SCR_LIM || p[k][0] > SCR_LIM || p[k][1] < -SCR_LIM || p[k][1] > SCR_LIM) return 1;
+	return 0;
+}
+
 static void emit(const vec3 *g, ntex *tx, double s0, double s1, double t0, double t1, int depth, int face)
 {
-	int k, c, r, and_code = 0x1f, any_near = 0, ns, nt, split_s = 0, split_t = 0, ppc = ppush(NR_P_CULL);
+	int k, c, r, and_code = 0x1f, any_near = 0, ns, nt, split_s = 0, split_t = 0, projected = 0, ppc = ppush(NR_P_CULL);
 	double rs = 1, rt = 1;
+	float p[9][2];
 	for (k = 0; k < 9; k++) {
 		int oc = outcode(g[k]);
 		and_code &= oc;
@@ -187,7 +204,7 @@ static void emit(const vec3 *g, ntex *tx, double s0, double s1, double t0, doubl
 	if (and_code || backfacing(g, face)) { Nrs.culled++; pswitch(ppc); return; }
 	ns = (int)((s1 - s0) * tx->w + 0.5);
 	nt = (int)((t1 - t0) * tx->h + 0.5);
-	if (!any_near) {	/* depth ratio along each axis */
+	if (!any_near && depth < MAX_DEPTH) {	/* perspective: split the axis along which depth varies too much */
 		for (r = 0; r < 3; r++) {
 			double lo = 1e30, hi = 0;
 			for (c = 0; c < 3; c++) { double z = g[c * 3 + r].z; if (z < lo) lo = z; if (z > hi) hi = z; }
@@ -198,13 +215,22 @@ static void emit(const vec3 *g, ntex *tx, double s0, double s1, double t0, doubl
 			for (r = 0; r < 3; r++) { double z = g[c * 3 + r].z; if (z < lo) lo = z; if (z > hi) hi = z; }
 			if (hi / lo > rt) rt = hi / lo;
 		}
-		split_s = rs > O->depth_ratio;
-		split_t = rt > O->depth_ratio;
-	} else
-		split_s = split_t = 1;
-	if (depth >= MAX_DEPTH) split_s = split_t = 0;
-	if (ns < 8) split_s = 0;
-	if (nt < 8) split_t = 0;
+		split_s = rs > O->depth_ratio && ns >= 8;
+		split_t = rt > O->depth_ratio && nt >= 8;
+	}
+	if (!split_s && !split_t) {	/* leaf candidate: must be in front and in range */
+		int bad = any_near;
+		if (!bad) {
+			for (k = 0; k < 9; k++) project(g[k], p[k]);
+			projected = 1;
+			bad = out_of_range((const float (*)[2])p, 9);
+		}
+		if (bad) {
+			if (depth >= MAX_FORCE_DEPTH) { Nrs.dropped++; pswitch(ppc); return; }
+			split_s = split_t = 1;
+			Nrs.forced++;
+		}
+	}
 	pswitch(ppc);
 	if (split_s || split_t) {
 		int na = split_s ? 2 : 1, nb = split_t ? 2 : 1, a, b, order[4], nch = 0;
@@ -235,21 +261,35 @@ static void emit(const vec3 *g, ntex *tx, double s0, double s1, double t0, doubl
 		return;
 	}
 	{
-		float p[9][2], q[4][2];
-		double ls = 0, lt = 0;
+		float q[4][2];
+		double ls = 0, lt = 0, fs = (s1 - s0) * tx->w, ft = (t1 - t0) * tx->h;
 		int li, lj, flat;
 		nvtexref ref;
 		int pp = ppush(NR_P_LEAF);
-		for (k = 0; k < 9; k++) project(g[k], p[k]);
+		if (!projected) for (k = 0; k < 9; k++) project(g[k], p[k]);
 		for (r = 0; r < 3; r++) { double l = dist2(p[r], p[3 + r]) + dist2(p[3 + r], p[6 + r]); if (l > ls) ls = l; }
 		for (c = 0; c < 3; c++) { double l = dist2(p[c * 3], p[c * 3 + 1]) + dist2(p[c * 3 + 1], p[c * 3 + 2]); if (l > lt) lt = l; }
-		li = pick_level(ns, ls * O->density, tx->lw - 2);
-		lj = pick_level(nt, lt * O->density, tx->lh - 2);
-		{ int pp = ppush(NR_P_LEVEL); ref.p = ntex_level(tx, li, lj); pswitch(pp); }
-		ref.pitch = tx->w >> li;
-		ref.w = ns >> li; ref.h = nt >> lj;
-		ref.p += (int)(t0 * (tx->h >> lj) + 0.5) * ref.pitch + (int)(s0 * (tx->w >> li) + 0.5);
-		flat = !any_near && near_bilinear(p[3], p[0], p[6], O->flat_px) && near_bilinear(p[5], p[2], p[8], O->flat_px) &&
+		if (fs < 3.5 || ft < 3.5) {	/* under 4 texels along an axis (forced splits): resample the region */
+			int TW = fs < 3.5 ? 4 : (ns >= 256 ? 256 : ns), TH = ft < 3.5 ? 4 : (nt >= 256 ? 256 : nt), x, y;
+			const u16 *base;
+			{ int pl = ppush(NR_P_LEVEL); base = ntex_level(tx, 0, 0); pswitch(pl); }
+			for (y = 0; y < TH; y++) {
+				int sy = (int)floor(t0 * tx->h + (y + 0.5) * ft / TH) & (tx->h - 1);
+				for (x = 0; x < TW; x++) {
+					int sx = (int)floor(s0 * tx->w + (x + 0.5) * fs / TW) & (tx->w - 1);
+					tiny[y * TW + x] = base[sy * tx->w + sx];
+				}
+			}
+			ref.p = tiny; ref.pitch = TW; ref.w = TW; ref.h = TH;
+		} else {
+			li = pick_level(ns, ls * O->density, tx->lw - 2);
+			lj = pick_level(nt, lt * O->density, tx->lh - 2);
+			{ int pl = ppush(NR_P_LEVEL); ref.p = ntex_level(tx, li, lj); pswitch(pl); }
+			ref.pitch = tx->w >> li;
+			ref.w = ns >> li; ref.h = nt >> lj;
+			ref.p += (int)(t0 * (tx->h >> lj) + 0.5) * ref.pitch + (int)(s0 * (tx->w >> li) + 0.5);
+		}
+		flat = near_bilinear(p[3], p[0], p[6], O->flat_px) && near_bilinear(p[5], p[2], p[8], O->flat_px) &&
 			near_bilinear(p[1], p[0], p[2], O->flat_px) && near_bilinear(p[7], p[6], p[8], O->flat_px);
 		if (flat) {	/* centre against the corners' average */
 			float m[2];
@@ -603,28 +643,17 @@ static void bake_piece(mface *mf, const sw_vert *a, const sw_vert *b, const sw_v
 }
 
 /* one quad (or triangle: d == c) of a model face, corners a (s0,t0) b (s1,t0) c (s1,t1) d (s0,t1) */
-static void model_piece(const sw_vert *a, const sw_vert *b, const sw_vert *c, const sw_vert *d, const qbitmap *bm, int key, int piece)
+static mface *mface_get(const sw_vert *a, const sw_vert *b, const sw_vert *c, const sw_vert *d, const qbitmap *bm, int key, int piece)
 {
-	const sw_vert *cv[4];
-	vec3 g[9];
-	float p[4][2];
-	double ls, lt, us, ut;
-	int W, H, row, k, slot;
+	double us, ut;
+	int W, H, k, slot;
 	mface *mf;
-	cv[0] = a; cv[1] = b; cv[2] = c; cv[3] = d;
-	for (k = 0; k < 4; k++) if (cv[k]->p.z <= NEAR_Z) return;
-	for (k = 0; k < 4; k++) project(cv[k]->p, p[k]);
-	if ((outcode(a->p) & outcode(b->p) & outcode(c->p) & outcode(d->p)) != 0) { Nrs.culled++; return; }
-	ls = dist2(p[0], p[1]); if (dist2(p[3], p[2]) > ls) ls = dist2(p[3], p[2]);
-	lt = dist2(p[0], p[3]); if (dist2(p[1], p[2]) > lt) lt = dist2(p[1], p[2]);
 	us = sqrt((b->u - a->u) * (b->u - a->u) * bm->w * bm->w + (b->v - a->v) * (b->v - a->v) * bm->h * bm->h);
 	ut = sqrt((d->u - a->u) * (d->u - a->u) * bm->w * bm->w + (d->v - a->v) * (d->v - a->v) * bm->h * bm->h);
 	/* baked once per face piece and light row at the source's texel density (max 64); reduced
 	   levels come from its rip-map, so the piece's size on screen never forces a rebake */
 	W = pow2_at_least(us, 4, 64);
 	H = pow2_at_least(ut, 4, 64);
-	row = (int)(a->l * 32.0);
-	if (row < 0) row = 0; else if (row > 31) row = 31;
 	slot = (int)(((unsigned)key * 2654435761u + (unsigned)piece * 40503u) % MFACES);
 	for (k = 0; k < 8; k++) {	/* linear probe; a miss takes a free slot, else the home slot */
 		mf = &mfaces[(slot + k) % MFACES];
@@ -638,12 +667,33 @@ static void model_piece(const sw_vert *a, const sw_vert *b, const sw_vert *c, co
 		mf->key = key; mf->piece = piece;
 		Nrs.bakes++; Nrs.bake_ms += now_ms() - t0;
 	}
+	return mf;
+}
+
+static void model_piece(const sw_vert *a, const sw_vert *b, const sw_vert *c, const sw_vert *d, const qbitmap *bm, int key, int piece)
+{
+	const sw_vert *cv[4];
+	vec3 g[9];
+	float p[4][2];
+	double ls, lt;
+	int W, H, row, k;
+	mface *mf;
+	cv[0] = a; cv[1] = b; cv[2] = c; cv[3] = d;
+	for (k = 0; k < 4; k++) if (cv[k]->p.z <= NEAR_Z) return;
+	for (k = 0; k < 4; k++) project(cv[k]->p, p[k]);
+	if ((outcode(a->p) & outcode(b->p) & outcode(c->p) & outcode(d->p)) != 0) { Nrs.culled++; return; }
+	ls = dist2(p[0], p[1]); if (dist2(p[3], p[2]) > ls) ls = dist2(p[3], p[2]);
+	lt = dist2(p[0], p[3]); if (dist2(p[1], p[2]) > lt) lt = dist2(p[1], p[2]);
+	mf = mface_get(a, b, c, d, bm, key, piece);
+	row = (int)(a->l * 32.0);
+	if (row < 0) row = 0; else if (row > 31) row = 31;
+	W = mf->w; H = mf->h;
 	mf->row = row;
 	Nrs.model_pieces++;
 	{	/* depth nearly constant across the piece (all but big near faces): a BTex from the corners */
 		double zmin = a->p.z, zmax = a->p.z;
 		for (k = 1; k < 4; k++) { if (cv[k]->p.z < zmin) zmin = cv[k]->p.z; if (cv[k]->p.z > zmax) zmax = cv[k]->p.z; }
-		if (zmax < zmin * 1.15) {
+		if (zmax < zmin * 1.15 && !out_of_range((const float (*)[2])p, 4)) {
 			float q[4][2];
 			nvtexref ref;
 			int li = pick_level(W, ls * O->density, mf->t->lw - 2), lj = pick_level(H, lt * O->density, mf->t->lh - 2);
@@ -693,12 +743,34 @@ static void m_flat(void *ctx, const vec3 *p, int n, int colour)
 	}
 }
 
+static void m_prebake(void *ctx, const sw_vert *v, int n, const qbitmap *bm, int key)
+{
+	int i, piece = 0;
+	(void)ctx;
+	if (!bm || n < 3) return;
+	if (n == 3) { mface_get(&v[0], &v[1], &v[2], &v[2], bm, key, 0); return; }
+	for (i = 1; i + 2 < n; i += 2, piece++) mface_get(&v[0], &v[i], &v[i + 1], &v[i + 2], bm, key, piece);
+	if (i + 1 < n) mface_get(&v[0], &v[i], &v[i + 1], &v[i + 1], bm, key, piece);
+}
+static void m_noflat(void *ctx, const vec3 *p, int n, int colour) { (void)ctx; (void)p; (void)n; (void)colour; }
+
+/* every textured face of a model baked now (load time), not on first sight mid-sequence */
+static void prebake_model(int model)
+{
+	model_emitter em;
+	mat3 id;
+	memset(&id, 0, sizeof(id));
+	id.rvec.x = id.uvec.y = id.fvec.z = 1;
+	em.flat = m_noflat; em.tmap = m_prebake; em.ctx = NULL; em.all = 1;
+	if (model >= 0) draw_polygon_model_ex(&cam, model, v3(0, 0, 10), &id, 1.0, &em);
+}
+
 static void draw_model_x(int model, vec3 pos, const mat3 *orient, double light)
 {
 	model_emitter em;
 	mctx_n mc;
 	mc.light = light;
-	em.flat = m_flat; em.tmap = m_tmap; em.ctx = &mc;
+	em.flat = m_flat; em.tmap = m_tmap; em.ctx = &mc; em.all = 0;
 	draw_polygon_model_ex(&cam, model, pos, orient, light, &em);
 }
 static void draw_model(int model, vec3 pos, const mat3 *orient, double light)
@@ -712,22 +784,12 @@ static void draw_model(int model, vec3 pos, const mat3 *orient, double light)
 static void draw_sprite_x(vec3 p, double w, double h, const qbitmap *bm)	/* view space, half sizes */
 {
 	ntex *t = ntex_of_bitmap(bm);
-	float q[4][2];
-	nvtexref ref;
-	double sw, sh;
-	int li, lj;
-	if (!t || p.z <= NEAR_Z) return;
-	project(v3(p.x - w, p.y + h, p.z), q[0]);	/* TL */
-	project(v3(p.x - w, p.y - h, p.z), q[1]);	/* BL */
-	project(v3(p.x + w, p.y + h, p.z), q[2]);	/* TR */
-	project(v3(p.x + w, p.y - h, p.z), q[3]);	/* BR */
-	if (q[2][0] < cam.vx || q[0][0] > cam.vx + cam.vw || q[1][1] < cam.vy || q[0][1] > cam.vy + cam.vh) return;
-	sw = q[2][0] - q[0][0]; sh = q[1][1] - q[0][1];
-	li = pick_level(t->w, sw * O->density, t->lw - 2);
-	lj = pick_level(t->h, sh * O->density, t->lh - 2);
-	ref.p = ntex_level(t, li, lj); ref.pitch = t->w >> li; ref.w = t->w >> li; ref.h = t->h >> lj;
+	vec3 g[9];
+	int k;
+	if (!t) return;
+	for (k = 0; k < 9; k++) g[k] = v3(p.x + (k / 3 - 1) * w, p.y - (k % 3 - 1) * h, p.z);	/* col along x, row down */
 	Nrs.sprites++;
-	nvd_patch(&ref, (const float (*)[2])q, 4, t->alpha);
+	emit(g, t, 0, 1, 0, 1, MAX_DEPTH, 0);	/* a flat quad: BTex, split only if near or out of range */
 }
 static void draw_sprite(vec3 p, double w, double h, const qbitmap *bm)
 {
@@ -923,11 +985,7 @@ static void draw_rod_x(const qbitmap *bm, vec3 bot, double bw, vec3 top, double 
 {
 	double ry = cam.sy / cam.sx;
 	vec3 delta = vsub(top, bot), n, ofs, v[4];
-	float q[4][2];
 	ntex *t = ntex_of_bitmap(bm);
-	nvtexref ref;
-	int li, lj;
-	double sw, sh;
 	if (!t) return;
 	delta.y /= ry;
 	n = vnorm(vcross(vnorm(delta), vnorm(bot)));
@@ -936,15 +994,16 @@ static void draw_rod_x(const qbitmap *bm, vec3 bot, double bw, vec3 top, double 
 	v[0] = vadd(top, ofs); v[1] = vsub(top, ofs);
 	ofs = vscale(n, bw); ofs.z = 0;
 	v[2] = vsub(bot, ofs); v[3] = vadd(bot, ofs);
-	if (v[0].z <= NEAR_Z || v[1].z <= NEAR_Z || v[2].z <= NEAR_Z || v[3].z <= NEAR_Z) return;
-	if (outcode(v[0]) & outcode(v[1]) & outcode(v[2]) & outcode(v[3])) return;
-	project(v[0], q[0]); project(v[3], q[1]); project(v[1], q[2]); project(v[2], q[3]);	/* TL BL TR BR */
-	sw = dist2(q[0], q[2]); sh = dist2(q[0], q[1]);
-	li = pick_level(t->w, sw * O->density, t->lw - 2);
-	lj = pick_level(t->h, sh * O->density, t->lh - 2);
-	ref.p = ntex_level(t, li, lj); ref.pitch = t->w >> li; ref.w = t->w >> li; ref.h = t->h >> lj;
-	Nrs.sprites++;
-	nvd_patch(&ref, (const float (*)[2])q, 4, t->alpha);
+	{	/* corners TL v0, TR v1, BR v2, BL v3: a flat 3x3 grid through emit */
+		vec3 g[9];
+		int k;
+		for (k = 0; k < 9; k++) {
+			double sx = (k / 3) * 0.5, ty = (k % 3) * 0.5;
+			g[k] = vadd(vadd(vscale(v[0], (1 - sx) * (1 - ty)), vscale(v[1], sx * (1 - ty))), vadd(vscale(v[2], sx * ty), vscale(v[3], (1 - sx) * ty)));
+		}
+		Nrs.sprites++;
+		emit(g, t, 0, 1, 0, 1, MAX_DEPTH, 0);
+	}
 }
 static void draw_rod(const qbitmap *bm, vec3 bot, double bw, vec3 top, double tw)
 {
@@ -1052,6 +1111,28 @@ int nr_init(qscene *sc, const nr_opts *o)
 		if ((i & 63) == 0) { col = Raw555[pal_closest(intensity * 2, intensity * 2, intensity * 2)]; intensity -= 3; }
 		star_col[i] = (u16)col;
 		star_dir[i] = vunrotate(sc->stars[i], &sc->surface_orient);
+	}
+	{	/* models and explosion frames: everything the sequence will show, prepared at load */
+		double t0 = now_ms();
+		int k, f, vcl[2];
+		cam.w = nvd_width(); cam.h = nvd_height(); cam.near_z = NEAR_Z;
+		sw_set_window(&cam, 0, 0, cam.w, cam.h);
+		{ mat3 id; memset(&id, 0, sizeof(id)); id.rvec.x = id.uvec.y = id.fvec.z = 1; sw_set_camera(&cam, v3(0, 0, 0), &id, 1.0); }
+		prebake_model(Pig.exit_model);
+		prebake_model(Pig.destroyed_exit_model);
+		for (k = 0; k < MAX_OBJECTS; k++)
+			if (Objects[k].type != OBJ_NONE && Objects[k].model >= 0) prebake_model(Objects[k].model);
+		vcl[0] = 2; vcl[1] = 58;	/* endseq.c: VCLIP_SMALL_EXPLOSION, VCLIP_BIG_PLAYER_EXPLOSION */
+		for (k = 0; k < 2; k++)
+			for (f = 0; f < Pig.vclips[vcl[k]].num_frames; f++) {
+				const qbitmap *bm = pig_bitmap(Pig.vclips[vcl[k]].frames[f]);
+				ntex *t = bm ? ntex_of_bitmap(bm) : NULL;
+				int i, j;
+				if (t) for (i = 0; i <= t->lw - 2; i++) for (j = 0; j <= t->lh - 2; j++) ntex_level(t, i, j);
+			}
+		for (k = 0; k < MFACES; k++)	/* their reduced levels too (lit later, by row) */
+			if (mfaces[k].t) { int i, j; for (i = 0; i <= mfaces[k].t->lw - 2; i++) for (j = 0; j <= mfaces[k].t->lh - 2; j++) { mfaces[k].row = 31; ntex_level(mfaces[k].t, i, j); } }
+		qp_log("nr: models and explosions prepared in %.0f ms\n", now_ms() - t0);
 	}
 	qp_log("nr: init, %d sides, textures %.0f KB\n", nsides, Ntex_bytes / 1024);
 	return 1;

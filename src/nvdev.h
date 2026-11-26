@@ -32,6 +32,7 @@ typedef struct {
 	/* per frame, raw counts */
 	int qpatches, bpatches, apatches;	/* QTex, BTex, cutout (either shape) */
 	int rects, tris, clips;
+	int oor;			/* patches refused: a point outside +-2040 px (the NV1 wraps them into shards) */
 	double texels;			/* streamed */
 	double fillpx;			/* on-screen bounding area of everything drawn, clipped (fill tracks bounding extent) */
 	double submit_cyc;		/* NV1: CPU cycles inside draw calls (texel streaming, FIFO waits), RDTSC */

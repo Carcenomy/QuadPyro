@@ -9,6 +9,7 @@ typedef struct {
 	void (*flat)(void *ctx, const vec3 *p, int n, int colour);
 	void (*tmap)(void *ctx, const sw_vert *v, int n, const qbitmap *bm, int key);
 	void *ctx;
+	int all;	/* 1: every polygon regardless of facing (preparing textures, nothing drawn) */
 } model_emitter;
 int draw_polygon_model_ex(sw_view *vw, int modelnum, vec3 pos, const mat3 *orient, double light, const model_emitter *em);
 #endif

@@ -65,7 +65,7 @@ static void walk(mctx *c, const ubyte *d, int o, vec3 off, int depth)
 		}
 		case 3: {	/* TMAPPOLY */
 			const ubyte *uvl = d + o + 30 + ((n & ~1) + 1) * 2;
-			if (facing(c, rdv(d + o + 4), rdv(d + o + 16), off)) {
+			if ((c->em && c->em->all) || facing(c, rdv(d + o + 4), rdv(d + o + 16), off)) {
 				sw_vert v[32];
 				double l = -vdot(c->fwd_m, rdv(d + o + 16));
 				int i;

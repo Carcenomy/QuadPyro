@@ -462,6 +462,9 @@ void nvd_tri(const float p[3][2], unsigned rgb555)
 
 void nvd_patch(const nvtexref *t, const float (*pts)[2], int npts, int alpha)
 {
+	int k;
+	for (k = 0; k < npts; k++)	/* the S12.4 range: the rasteriser's coordinates are 12-bit, larger ones wrap */
+		if (pts[k][0] < -2040.0f || pts[k][0] > 2040.0f || pts[k][1] < -2040.0f || pts[k][1] > 2040.0f) { Nvd.oor++; return; }
 	if (npts == 9) Nvd.qpatches++; else Nvd.bpatches++;
 	if (alpha) Nvd.apatches++;
 	Nvd.texels += (double)t->w * t->h;

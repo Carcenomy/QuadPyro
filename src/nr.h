@@ -20,6 +20,7 @@ typedef struct {
 typedef struct {
 	int sides, side_patches, terrain_patches, model_pieces, sprites, stars;
 	int splits, culled, bakes;
+	int forced, dropped;	/* splits forced by the near plane / coordinate range; pieces dropped at the depth limit */
 	double bake_ms;		/* texture baking done this frame (first sight of a side / model face) */
 	double prof[16];	/* CPU cycles per section (NR_P_*), exclusive, not counting time inside draw calls */
 } nr_stats;

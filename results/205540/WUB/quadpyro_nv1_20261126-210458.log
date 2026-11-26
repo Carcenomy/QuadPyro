@@ -1,0 +1,19 @@
+quadpyro native host=WUB device=NV1 double-buffered dt=0.0333 cockpit=full build=Nov 26 2026 20:54:54
+opts: density 0.500 depth_ratio 1.50 grow 0.50 flat_px 0.40 curves 1 (20 deg) cull_terrain 1 sky_clear 1 dynlight 0
+rdtsc 200.4 MHz; textures held 26151 KB
+state        frames    fps  period_ms  max_ms  submit_ms  wait_ms  other_ms  bake_ms  qtex  btex   texels    fill_px  model_ms
+flythrough       56  22.20      45.05   303.5      18.67     6.43     19.95     1.82    62    44    85161     456350     16.92
+lookback         66  14.23      70.25   740.6      21.39     9.00     39.86    12.34    88   178    96109     454616     19.39
+outside          60  10.74      93.15   547.6      25.61     7.95     59.59    19.87    90   450    78174     981060     26.67
+stopped          91  18.28      54.72   108.7      15.61     6.86     32.25     1.78    78   276    42602     922157     20.72
+panning         109  19.77      50.58   111.8      14.17     5.22     31.19     1.39   109   211    38615     590113     15.98
+chasing         298  30.01      33.32    50.3       4.25    14.97     14.11     0.02     2   118     2666     223864      4.56
+CPU outside draw calls, ms per frame by section (seq = the sequence step):
+state           frame     list    light    sides  relight   levels   models    mbake  sprites  terrain      sky  cockpit  mpieces    split     leaf     cull      seq
+flythrough       7.66     0.35     0.00     1.75     1.84     0.08     4.72     0.00     0.82     0.00     0.00     0.07     0.09     1.82     1.82     2.06     0.55
+lookback        10.28     0.30     0.00     1.62     1.59     0.37     3.95    10.81     6.58     0.00     0.00     0.00     5.72     1.84     2.60     2.47     0.52
+outside          8.07     0.29     0.00     1.46     5.53     1.13    10.33    16.10     1.54     3.12     1.62     0.00     9.30     2.13     2.84     3.13     0.09
+stopped          6.92     0.27     0.00     1.26     0.71     0.49     9.82     1.36     0.00     2.92     1.51     0.00     6.17     1.90     2.66     2.81     0.09
+panning          5.27     0.19     0.00     0.90     0.67     0.43     8.75     0.92     0.00     2.84     1.74     0.00     5.47     2.58     3.04     3.29     0.11
+chasing         15.02     0.04     0.00     0.12     0.04     0.19     6.03     0.00     0.00     2.44     1.73     0.00     2.50     0.07     0.05     0.56     0.11
+total           680 frames in 33.17 s (sequence 22.67 s of game time)
