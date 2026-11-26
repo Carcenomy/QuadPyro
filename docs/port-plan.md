@@ -63,6 +63,8 @@ the loaders, the game's data structures, effects and the renderer, but not physi
 
 ## Open items
 - Watcom `rand()` algorithm: confirm with d1bench / Open Watcom source.
-- Demos: which stock demos exist; the user's level 1 recording (game version must be 1.5).
+- Demos: stock DESCENT.DEM (Destination Saturn 1.4a; WHS share /refs/DESCENT.DEM, 2.2 MB) is demo
+  version 13, registered, starts on **level 10** with a fresh ship: playable by 1.5, used for Dec 2.
+  Still wanted: the user's level 1 recording (game version 1.5).
 - Free-flight worst cases for the renderer (the exit sequence was a fixed path).
 - Sound route (DirectSound vs NV1 audio vs SB16) for later.
