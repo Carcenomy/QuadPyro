@@ -13,6 +13,7 @@ extern fix nd_recorded_time;	/* NEWDEMO.C: the last frame's recorded time */
 extern fix nd_recorded_total;	/* NEWDEMO.C: recorded time so far */
 extern long qp_total_tmap, qp_total_flat, qp_total_poly;	/* qptmap.c */
 
+void qp_nv_frame(void);
 int qp_timedemo_on;
 static char *td_name;
 static int td_checked;
@@ -37,6 +38,7 @@ char *qp_timedemo_name(void)
 long qp_timedemo_frametime(void)
 {
 	LARGE_INTEGER n;
+	qp_nv_frame();	/* frame boundary for the NV1 device */
 	QueryPerformanceCounter(&n);
 	if (!td_frames) {
 		QueryPerformanceFrequency(&td_freq);

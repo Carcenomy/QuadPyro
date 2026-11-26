@@ -235,12 +235,17 @@ def build_ours(env):
     wi = os.path.join(gen, 'd1inlw.c')
     open(wi, 'w').write(text)
     print('inline pragma bodies: ' + ' '.join(names))
-    for c in [wc, wi] + [os.path.join(COMPAT, f) for f in ['d1inline.c', 'qpcompat.c', 'qpplat.c', 'qptmap.c', 'qptdemo.c']]:
+    for c in [wc, wi] + [os.path.join(COMPAT, f) for f in ['d1inline.c', 'qpcompat.c', 'qpplat.c', 'qptmap.c', 'qptdemo.c', 'qpnv.c']]:
         n = os.path.splitext(os.path.basename(c))[0]
         p = subprocess.run([env['QP_CL'], '/nologo', '/c', '/W3', '/O2', '/Zp1', '/J', '/I' + os.path.join(SRC, 'LIB'),
                             '/Fo' + os.path.join(gen, n + '.obj'), c],
                            cwd=gen, env=env, capture_output=True, text=True, errors='replace')
         res.append(('OURS', n, 'c', p.returncode, p.stdout + p.stderr))
+    # the QuadPyro NV1 device (SIM backend here; QP_NV1 build later), default packing like its own build
+    p = subprocess.run([env['QP_CL'], '/nologo', '/c', '/W3', '/O2', '/D_CRT_SECURE_NO_WARNINGS',
+                        '/Fo' + os.path.join(gen, 'nvdev.obj'), os.path.join(ROOT, 'src', 'nvdev.c')],
+                       cwd=gen, env=env, capture_output=True, text=True, errors='replace')
+    res.append(('OURS', 'nvdev', 'c', p.returncode, p.stdout + p.stderr))
     return res
 
 

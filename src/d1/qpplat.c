@@ -170,6 +170,7 @@ void gr_sync_display(void) { }
    with the palette PALETTE.C loaded (gr_current_pal / qp_palette_hook). ---- */
 static unsigned char qp_screen[1024 * 768];
 int qp_screen_w, qp_screen_h;
+unsigned char *qp_screen_base(void) { return qp_screen; }
 unsigned char *qp_screen_buffer(int w, int h)
 {
 	qp_screen_w = w; qp_screen_h = h;
