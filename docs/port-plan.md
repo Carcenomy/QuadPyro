@@ -72,5 +72,7 @@ the loaders, the game's data structures, effects and the renderer, but not physi
   views, projectiles and robots everywhere. A near worst case for object/sprite/effect load and
   view changeovers: the stress test, alongside the user's calmer level 1 run.
   Still wanted: the user's level 1 recording (game version 1.5).
+- Destination Saturn Edge 3D/Win95 (PyroTechnix, 1995; share /refs/DestSat) builds its own NV1 patches,
+  incl. litBTM (texture + beta = hardware lighting?) and spriteBTM: extract the graphs (notes/nv1-notes.md).
 - Free-flight worst cases for the renderer (the exit sequence was a fixed path).
 - Sound route (DirectSound vs NV1 audio vs SB16) for later.
