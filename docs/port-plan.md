@@ -40,14 +40,42 @@ ran on 486s; rendering was always the cost).
 ## Layers
 | Parallax | Ours |
 |---|---|
-| MAIN (game; not EDITOR, MED*, K* editor files, network/modem/serial/IPX) | compiled as is; net/modem stubbed |
+| MAIN (game; not EDITOR, MED*, K* editor files, network/modem/serial/IPX) | compiled as is (a few marked patches in tools/d1patches.py); IPX "not installed" |
 | LIB/FIX, VECMAT asm | Parallax's asm unchanged (renamed), register wrappers; verified bit-exact |
+| 3D lib asm (transforms, projection, clip codes, clipper, polygon-model interpreter) | Parallax's asm unchanged (renamed), wrappers + outward thunks (tools/d1math.py). Kept because gameplay reads it: RENDER.C's traversal fills Ordered_rendered_object_list (homing targets, LASER.C) and Automap_visited |
+| `#pragma aux` bodies in C files (2D blits, FVI oflow_check, ...) | the same instructions as naked VC6 functions (tools/d1inl.py) |
 | DIV asm | stubbed (the game ran it in crash-on-fault mode) |
-| BIOS (key, mouse, joy, timer, DPMI) | Win32 platform layer, same API; input via DirectInput (DX5) |
+| BIOS/KEY.C | Parallax's, int 9 handler turned into a scancode feed (DirectInput codes are set-1 scancodes) |
+| BIOS rest (mouse, joy, timer, DPMI, IPX) | src/d1/qpplat.c: QPC timer; mouse/joystick absent until DirectInput |
 | CFILE, HOGFILE, PIGGY, BM, GAMEMINE/GAMESAVE | Parallax's, compiled (exact data load) |
-| 3D + TEXMAP + RENDER.C drawing | QuadPyro NV1 renderer, reading Parallax's Segments/Objects/Vertices (fix -> double at the boundary) |
-| 2D (canvas, fonts, bitblt; 6 asm files) | Parallax's C with asm replaced, into a system-memory 8-bit canvas, uploaded to the NV1 (cockpit, HUD, menus) |
+| 2D C + memory-only asm (LINEAR, LBITBLT, SCALEA) | Parallax's (asm unchanged, renamed); every mode's screen is a memory buffer (GR.C patched); VGA/VESA/mode X stubbed |
+| TEXMAP (draw_tmap, draw_tmap_flat, gr_upoly_tmap) | the NV1 seam: src/d1/qptmap.c -> qpnv.c -> src/nvdev.c (SIM or NV1) |
 | DIGI (low-level sound removed from the source release) | later: DirectSound (NV1 audio works under Windows) |
+
+## Status (2026-11-27)
+- Everything links: out/d1game.exe (NV device in software, any PC) and out/d1nv1.exe (NV1).
+  `python -I tools\d1port.py` then `python -I tools\d1link.py`.
+- `-timedemo DESCENT.DEM` plays the stock demo through NEWDEMO, one recorded frame per rendered
+  frame, and prints raw numbers (also timedemo.log). Build PC, SIM: 1572 frames, 96.326 recorded s,
+  108928 / 13698 / 44134 tmap / flat / upoly calls, identical run to run.
+- Drawing is stage 1: flat-shaded triangle fans of the polygons Parallax's 3D lib has already
+  clipped (geometry check; -nvdump N writes a frame). Build 20261127-020805 has d1nv1.exe +
+  rund1.bat for the first Wub numbers (Parallax's CPU cost on the P200 + solid triangles).
+- Not yet: textures, 2D (cockpit/HUD/menus) on screen, DirectInput, sound.
+
+## Renderer bridge design (next)
+Full speed comes from the tunnel run's path (quadratic patches over baked side/face textures,
+indexed+lit streaming, mip levels). That path needs whole, unclipped polygons, so the bridge sits
+at g3_draw_tmap / g3_check_and_draw_tmap (generated wrappers), not at draw_tmap:
+- the check keeps Parallax's own backface test (g3_check_normal_facing, asm); the point rotation,
+  codes and RENDER.C's traversal stay Parallax's, so everything gameplay reads is unchanged;
+- mine sides: per-side baked texture (tmap_num + tmap_num2 merged, as prepare_side), lit per vertex
+  from the uvl light Parallax computed this frame (dynamic lighting kept), drawn with emit();
+- polygon models: the interpreter (INTERP.ASM) calls g3_draw_tmap internally; route
+  g3_draw_polygon_model to the compiled-model path (model.c) once its data source is Parallax's
+  Polygon_models; until then the asm path through the seam;
+- sprites/rods/spheres: g3_draw_bitmap, g3_draw_rod_tmap, g3_draw_sphere to nvd patches;
+- 2D: menus/cockpit/HUD from the memory screen, uploaded as a cutout texture over the 3D.
 
 ## Milestone 1: fly level 1 (user's choice)
 Parallax physics, controls, wall collisions, doors and cockpit/HUD in level 1. Robots and weapons
