@@ -65,6 +65,9 @@ the loaders, the game's data structures, effects and the renderer, but not physi
 - Watcom `rand()` algorithm: confirm with d1bench / Open Watcom source.
 - Demos: stock DESCENT.DEM (Destination Saturn 1.4a; WHS share /refs/DESCENT.DEM, 2.2 MB) is demo
   version 13, registered, starts on **level 10** with a fresh ship: playable by 1.5, used for Dec 2.
+  Recorded on a brutal difficulty: the player gets hammered, with cockpit and external (death)
+  views, projectiles and robots everywhere. A near worst case for object/sprite/effect load and
+  view changeovers: the stress test, alongside the user's calmer level 1 run.
   Still wanted: the user's level 1 recording (game version 1.5).
 - Free-flight worst cases for the renderer (the exit sequence was a fixed path).
 - Sound route (DirectSound vs NV1 audio vs SB16) for later.
