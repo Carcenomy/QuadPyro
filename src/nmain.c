@@ -40,6 +40,7 @@ int native_play(qscene *sc, const qendseq_opts *eo, const nr_opts *o, const char
 	if (!nvd_init(NULL, 640, 480, 0, 0)) return 1;
 	if (!nr_init(sc, o)) return 1;
 	if (!endseq_start(sc)) { fprintf(stderr, "no exit sequence\n"); return 1; }
+	nr_prepare_objects();
 	sprintf(path, "%s\\seq.log", dir);
 	log = fopen(path, "w");
 	if (log) opts_line(log, o);
@@ -108,6 +109,7 @@ int native_bench(qscene *sc, const qendseq_opts *eo, const nr_opts *o, int hw, i
 	SetFocus(hw_wnd);
 	if (!nvd_init(hw_wnd, 640, 480, hw, single)) { ShowCursor(TRUE); DestroyWindow(hw_wnd); fprintf(stderr, "device init failed (see quadpyro.log)\n"); return 1; }
 	if (!nr_init(sc, o) || !endseq_start(sc)) { nvd_shutdown(); ShowCursor(TRUE); DestroyWindow(hw_wnd); fprintf(stderr, "init failed\n"); return 1; }
+	nr_prepare_objects();
 	tstart = tprev = qpc_ms();
 	c_start = nvd_rdtsc();
 	for (;;) {

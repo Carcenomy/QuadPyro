@@ -1120,6 +1120,19 @@ static void draw_cockpit(int all)
 }
 
 /* ======================= frame ======================= */
+/* after endseq_start (the player's ship and the sequence's objects exist from then on): their models'
+   faces prepared now, not on first sight at the cockpit -> exterior changeover */
+void nr_prepare_objects(void)
+{
+	double t0 = now_ms();
+	int k, n = 0;
+	for (k = 0; k < MAX_OBJECTS; k++)
+		if (Objects[k].type != OBJ_NONE && Objects[k].model >= 0) { prebake_model(Objects[k].model); n++; }
+	for (k = 0; k < MFACES; k++)
+		if (mfaces[k].t) { int i, j; for (i = 0; i <= mfaces[k].t->lw - 2; i++) for (j = 0; j <= mfaces[k].t->lh - 2; j++) ntex_level(mfaces[k].t, i, j); }
+	qp_log("nr: %d object models prepared in %.0f ms\n", n, now_ms() - t0);
+}
+
 int nr_init(qscene *sc, const nr_opts *o)
 {
 	int i, intensity = 31;
@@ -1156,8 +1169,6 @@ int nr_init(qscene *sc, const nr_opts *o)
 		{ mat3 id; memset(&id, 0, sizeof(id)); id.rvec.x = id.uvec.y = id.fvec.z = 1; sw_set_camera(&cam, v3(0, 0, 0), &id, 1.0); }
 		prebake_model(Pig.exit_model);
 		prebake_model(Pig.destroyed_exit_model);
-		for (k = 0; k < MAX_OBJECTS; k++)
-			if (Objects[k].type != OBJ_NONE && Objects[k].model >= 0) prebake_model(Objects[k].model);
 		vcl[0] = 2; vcl[1] = 58;	/* endseq.c: VCLIP_SMALL_EXPLOSION, VCLIP_BIG_PLAYER_EXPLOSION */
 		for (k = 0; k < 2; k++)
 			for (f = 0; f < Pig.vclips[vcl[k]].num_frames; f++) {
