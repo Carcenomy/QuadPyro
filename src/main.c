@@ -304,6 +304,7 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "-noskyclear")) no.sky_clear = 0;
 		else if (!strcmp(argv[i], "-nostreamlight")) no.streamlight = 0;
 		else if (!strcmp(argv[i], "-noqueue")) nvd_set_queue(0);
+		else if (!strcmp(argv[i], "-triple")) nvd_set_triple(1);
 		else if (!strcmp(argv[i], "-simqueue")) nvd_set_queue(2);
 		else if (!strcmp(argv[i], "-hog") && i + 1 < argc) hog = argv[++i];
 		else if (!strcmp(argv[i], "-pig") && i + 1 < argc) pig = argv[++i];

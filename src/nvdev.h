@@ -67,6 +67,9 @@ void nvd_flip(void);
 /* deferred submission: 0 off, 1 record while the previous flip is pending (default), 2 sim: record
    every frame and replay it at the flip (a check that replay draws the same) */
 void nvd_set_queue(int mode);
+/* NV1: ask for a third buffer (before nvd_init); nvd_buffers() says what was granted (2 or 3) */
+void nvd_set_triple(int on);
+int nvd_buffers(void);
 double nvd_wait_ms(void);	/* NV1: time the last frame spent waiting for the card (flip/queue) */
 /* SIM only: the current frame (RGB555), and a BMP of it */
 const u16 *nvd_sim_frame(void);

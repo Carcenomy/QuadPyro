@@ -156,7 +156,7 @@ int native_bench(qscene *sc, const qendseq_opts *eo, const nr_opts *o, int hw, i
 	fprintf(f, "quadpyro native host=%s device=%s %s dt=%.4f cockpit=%s build=%s %s%s\n", host, hw ? "NV1" : "SIM",
 		single ? "single-buffered" : "double-buffered", dt, eo->cockpit_mode == CM_FULL_COCKPIT ? "full" : "none", __DATE__, __TIME__, aborted ? " ABORTED" : "");
 	opts_line(f, o);
-	fprintf(f, "rdtsc %.1f MHz; textures held %.0f KB\n", cyc_per_ms / 1000.0, Ntex_bytes / 1024);
+	fprintf(f, "rdtsc %.1f MHz; textures held %.0f KB; buffers %d\n", cyc_per_ms / 1000.0, Ntex_bytes / 1024, nvd_buffers());
 	fprintf(f, "state        frames    fps  period_ms  max_ms  submit_ms  wait_ms  other_ms  bake_ms  qtex  btex   texels    fill_px  model_ms\n");
 	for (k = 0; k < NS; k++) {
 		double n = nfr[k], pm, sm;
