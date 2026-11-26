@@ -156,3 +156,10 @@ decided level-light-only mode; runnv1.bat benches both. Default = dynamic until 
 and never sends points beyond +-2040 px, which addresses the suspected cause (unproven). User: leave
 it for much later; 640x480 is stable and quick enough. If revisited: opt-in script only, requiring the
 desktop already at 640x400x16, 4:3 pixel-aspect correction, cockpit/letterbox at 2x.
+
+## DECISION 2026-11-26 (user): static light ditched
+Wub runs 212122 / 213147 compared level light only (-staticlight) with dynamic light lit while
+streaming: static was ~2-4 fps faster in the tunnel only, and the escape tunnel is black without
+the object lights. User: "darkness is great but it's no good for us". The option is removed; walls
+and model faces always carry the original's object lights (LIGHTING.C set_dynamic_light).
+This supersedes the 2026-11-25 option-d decision above.

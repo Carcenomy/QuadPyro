@@ -30,6 +30,7 @@ extern u16 Raw555[256];		/* unlit (full bright, no fade) */
 extern double Ntex_bytes;	/* memory held by all textures */
 void ntex_init_palette(void);
 ntex *ntex_new(int w, int h, int alpha);	/* base level allocated, uninitialised */
+ntex *ntex_new_lazy(int w, int h, int alpha);	/* no level allocated: for textures with a level callback */
 void ntex_free(ntex *t);
 void ntex_dirty(ntex *t);	/* level 0 was rewritten: drop the reduced levels (rebuilt on demand) */
 const u16 *ntex_level(ntex *t, int i, int j);	/* builds it on first use (box filter from the base) */

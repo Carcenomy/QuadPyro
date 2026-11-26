@@ -39,6 +39,14 @@ ntex *ntex_new(int w, int h, int alpha)
 	return t;
 }
 
+ntex *ntex_new_lazy(int w, int h, int alpha)
+{
+	ntex *t = (ntex *)qp_alloc(sizeof(ntex));
+	memset(t, 0, sizeof(*t));
+	t->w = w; t->h = h; t->lw = ilog2(w); t->lh = ilog2(h); t->alpha = alpha;
+	return t;
+}
+
 void ntex_free(ntex *t)
 {
 	int i, j;

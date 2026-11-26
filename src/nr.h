@@ -13,7 +13,6 @@ typedef struct {
 	int curves;		/* smooth mine panels that meet at less than curve_deg */
 	double curve_deg;
 	int cull_terrain;
-	int dynlight;		/* 1: the original's object lights (ship, explosions) on the walls, relit when they change; 0: level light only */
 	int streamlight;	/* 1: walls and model faces lit while their texels stream (no stored lit copies) */
 	int sky_clear;		/* clear the sky each outside frame (else only where nothing else draws: never) */
 } nr_opts;

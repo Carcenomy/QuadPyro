@@ -12,7 +12,7 @@
    Native NV1 renderer (nr.c): -nv1 (qpnv1.exe on the card) or -nvsim (software simulation of the NV1's
    patches), with -bench (timedemo, results\<computer>\quadpyro_nv1_*.log), -play DIR (sim frames),
    or a fixed -view (sim, -dump file.bmp). Tuning: -dens texels/px (0.5), -ratio depth (1.5), -grow px
-   (0.5), -flat px (0.4), -curvedeg deg (20), -nocurves, -noskyclear, -staticlight (level light only; default: dynamic), -single (NV1 single-buffered).
+   (0.5), -flat px (0.4), -curvedeg deg (20), -nocurves, -noskyclear, -nostreamlight (stored lit copies instead of lighting while streaming), -single (NV1 single-buffered).
    -quirk: copy the original's software-renderer quirks (terrain light averaging, every-other-vertex
    dynamic light). Keys: P plays the sequence in real time, arrows turn, W/S/A/D/R/F move, Q/E roll,
    1-6 fixed views, X toggles the destroyed exit, C toggles the cockpit, F12 dumps, Esc quits. */
@@ -301,8 +301,6 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "-curvedeg") && i + 1 < argc) no.curve_deg = atof(argv[++i]);
 		else if (!strcmp(argv[i], "-nocurves")) no.curves = 0;
 		else if (!strcmp(argv[i], "-noskyclear")) no.sky_clear = 0;
-		else if (!strcmp(argv[i], "-staticlight")) no.dynlight = 0;
-		else if (!strcmp(argv[i], "-dynlight")) no.dynlight = 1;
 		else if (!strcmp(argv[i], "-nostreamlight")) no.streamlight = 0;
 		else if (!strcmp(argv[i], "-hog") && i + 1 < argc) hog = argv[++i];
 		else if (!strcmp(argv[i], "-pig") && i + 1 < argc) pig = argv[++i];

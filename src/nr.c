@@ -78,7 +78,6 @@ void nr_defaults(nr_opts *o)
 	o->curve_deg = 20.0;
 	o->cull_terrain = 1;
 	o->sky_clear = 1;
-	o->dynlight = 1;
 	o->streamlight = 1;
 }
 
@@ -474,6 +473,7 @@ static int prepare_side(nside *ns, int seg, int s)
 	l1 = uvdist(&q[0], &q[3], bm->w, bm->h); l2 = uvdist(&q[1], &q[2], bm->w, bm->h);
 	H = pow2_at_least(l1 > l2 ? l1 : l2, 4, 256);
 	ns->idx = (ubyte *)qp_alloc(W * H);
+	Ntex_bytes += (double)W * H;
 	if (!(bm->w & (bm->w - 1)) && !(bm->h & (bm->h - 1))) {	/* power-of-two source (all mine textures): 16.16 stepping */
 		int mw = bm->w - 1, mh = bm->h - 1;
 		for (y = 0; y < H; y++) {
@@ -497,7 +497,7 @@ static int prepare_side(nside *ns, int seg, int s)
 			ns->idx[y * W + x] = bm->data[tv * bm->w + tu];
 		}
 	}
-	ns->tex = ntex_new(W, H, ns->alpha);
+	ns->tex = ntex_new_lazy(W, H, ns->alpha);	/* lit levels only if something asks for them */
 	ns->tex->level = side_level; ns->tex->user = ns;
 	ns->tex->idx = ns->idx; ns->tex->idx_w = W; ns->tex->lkey = ns->key; ns->tex->nolight = ns->nolight;
 	ns->lkey = (unsigned *)qp_alloc(NTEX_MAXL * NTEX_MAXL * sizeof(unsigned));
@@ -553,7 +553,7 @@ static void draw_side_x(int seg, int s)
 	if (ns->dead) return;
 	if (!ns->tex && !prepare_side(ns, seg, s)) { ns->dead = 1; return; }
 	for (k = 0; k < 4; k++) {	/* MAX_LIGHT 1.0 */
-		double l = ns->nolight ? 1.0 : ns->sl[k] + (O->dynlight ? render_vertex_light(ns->vn[k]) : 0);
+		double l = ns->nolight ? 1.0 : ns->sl[k] + render_vertex_light(ns->vn[k]);	/* level light + the original's object lights */
 		ns->key[k] = l >= 1.0 ? 127 : l <= 0 ? 0 : (int)(l * 128.0);
 	}
 	ns->cur = (unsigned)ns->key[0] | ((unsigned)ns->key[1] << 7) | ((unsigned)ns->key[2] << 14) | ((unsigned)ns->key[3] << 21);
@@ -581,7 +581,7 @@ static void draw_mine(int start, int max)
 	const int *list;
 	int pp = ppush(NR_P_LIST), n = render_list(&cam, start, max, &list), i, s, k;
 	pswitch(NR_P_LIGHT);
-	if (O->dynlight) render_list_light();
+	render_list_light();
 	pswitch(pp);
 	for (i = n - 1; i >= 0; i--) {	/* back to front */
 		int seg = list[i], m = 0;
@@ -596,7 +596,7 @@ static void draw_mine(int start, int max)
 		for (k = 0; k < m; k++) {
 			const qobj *ob = &Objects[ord[k].i];
 			double l = Mine.segments[seg].static_light;
-			if (O->dynlight) {	/* compute_object_light, roughly: plus the segment's dynamic light */
+			{	/* compute_object_light, roughly: plus the segment's dynamic light */
 				int v;
 				double sum = 0;
 				for (v = 0; v < 8; v++) sum += render_vertex_light(Mine.segments[seg].verts[v]);
@@ -653,7 +653,7 @@ static const u16 *mface_level(void *user, int i, int j)
 static void bake_piece(mface *mf, const sw_vert *a, const sw_vert *b, const sw_vert *c, const sw_vert *d, const qbitmap *bm, int W, int H)
 {
 	int x, y;
-	if (!mf->idx || mf->w * mf->h < W * H) { free(mf->idx); mf->idx = (ubyte *)qp_alloc(W * H); }
+	if (!mf->idx || mf->w * mf->h < W * H) { if (mf->idx) Ntex_bytes -= (double)mf->w * mf->h; free(mf->idx); mf->idx = (ubyte *)qp_alloc(W * H); Ntex_bytes += (double)W * H; }
 	mf->alpha = (bm->flags & BM_FLAG_TRANSPARENT) != 0;
 	mf->nolight = (bm->flags & BM_FLAG_NO_LIGHTING) != 0;
 	for (y = 0; y < H; y++) {
@@ -668,7 +668,7 @@ static void bake_piece(mface *mf, const sw_vert *a, const sw_vert *b, const sw_v
 		}
 	}
 	if (mf->t) ntex_free(mf->t);
-	mf->t = ntex_new(W, H, mf->alpha);
+	mf->t = ntex_new_lazy(W, H, mf->alpha);
 	mf->t->level = mface_level; mf->t->user = mf;
 	mf->t->idx = mf->idx; mf->t->idx_w = W; mf->t->lkey = mf->lkey; mf->t->nolight = mf->nolight;
 	memset(mf->lrow, 255, sizeof(mf->lrow));
@@ -1128,8 +1128,6 @@ void nr_prepare_objects(void)
 	int k, n = 0;
 	for (k = 0; k < MAX_OBJECTS; k++)
 		if (Objects[k].type != OBJ_NONE && Objects[k].model >= 0) { prebake_model(Objects[k].model); n++; }
-	for (k = 0; k < MFACES; k++)
-		if (mfaces[k].t) { int i, j; for (i = 0; i <= mfaces[k].t->lw - 2; i++) for (j = 0; j <= mfaces[k].t->lh - 2; j++) ntex_level(mfaces[k].t, i, j); }
 	qp_log("nr: %d object models prepared in %.0f ms\n", n, now_ms() - t0);
 }
 
@@ -1144,15 +1142,17 @@ int nr_init(qscene *sc, const nr_opts *o)
 	memcpy(FadePad[33], Fade555[31], sizeof(FadePad[33]));
 	build_side_grids();
 	{	/* every solid side's texels at load, like the original's level load (none mid-sequence) */
-		double t0 = now_ms();
-		int sg, sd, n = 0;
+		double t0 = now_ms(), b0 = Ntex_bytes;
+		int sg, sd, n = 0, hist[9];
+		memset(hist, 0, sizeof(hist));
 		for (sg = 0; sg < Mine.num_segments; sg++)
 			for (sd = 0; sd < 6; sd++)
 				if (render_side_drawn(sg, sd)) {
 					nside *ns = &Sides[sg * 6 + sd];
-					if (prepare_side(ns, sg, sd)) n++; else ns->dead = 1;
+					if (prepare_side(ns, sg, sd)) { n++; hist[ilog2(ns->tex->w * ns->tex->h) / 2]++; } else ns->dead = 1;
 				}
-		qp_log("nr: %d sides prepared in %.0f ms\n", n, now_ms() - t0);
+		qp_log("nr: %d sides prepared in %.0f ms, %.0f KB of index images; by size (texels, 4^k): %d %d %d %d %d %d %d %d %d\n",
+			n, now_ms() - t0, (Ntex_bytes - b0) / 1024, hist[0], hist[1], hist[2], hist[3], hist[4], hist[5], hist[6], hist[7], hist[8]);
 	}
 	build_terrain(sc);
 	build_cockpit();
@@ -1177,8 +1177,6 @@ int nr_init(qscene *sc, const nr_opts *o)
 				int i, j;
 				if (t) for (i = 0; i <= t->lw - 2; i++) for (j = 0; j <= t->lh - 2; j++) ntex_level(t, i, j);
 			}
-		for (k = 0; k < MFACES; k++)	/* their reduced levels too (lit later, by row) */
-			if (mfaces[k].t) { int i, j; for (i = 0; i <= mfaces[k].t->lw - 2; i++) for (j = 0; j <= mfaces[k].t->lh - 2; j++) { mfaces[k].row = 31; ntex_level(mfaces[k].t, i, j); } }
 		qp_log("nr: models and explosions prepared in %.0f ms\n", now_ms() - t0);
 	}
 	qp_log("nr: init, %d sides, textures %.0f KB\n", nsides, Ntex_bytes / 1024);
