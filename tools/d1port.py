@@ -246,6 +246,16 @@ def build_ours(env):
                         '/Fo' + os.path.join(gen, 'nvdev.obj'), os.path.join(ROOT, 'src', 'nvdev.c')],
                        cwd=gen, env=env, capture_output=True, text=True, errors='replace')
     res.append(('OURS', 'nvdev', 'c', p.returncode, p.stdout + p.stderr))
+    # the NV1 variant of the device and the bridge (/DQP_NV1, NVLIB): kept apart in d1objnv,
+    # tools/d1link.py swaps them in for out/d1nv1.exe
+    nvo = os.path.join(OUT, 'd1objnv')
+    os.makedirs(nvo, exist_ok=True)
+    for c, extra in [(os.path.join(ROOT, 'src', 'nvdev.c'), ['/D_CRT_SECURE_NO_WARNINGS']),
+                     (os.path.join(COMPAT, 'qpnv.c'), ['/Zp1', '/J', '/I' + os.path.join(SRC, 'LIB')])]:
+        n = os.path.splitext(os.path.basename(c))[0]
+        p = subprocess.run([env['QP_CL'], '/nologo', '/c', '/W3', '/O2', '/DQP_NV1'] + extra +
+                           ['/Fo' + os.path.join(nvo, n + '.obj'), c], cwd=nvo, env=env, capture_output=True, text=True, errors='replace')
+        res.append(('OURSNV', n, 'c', p.returncode, p.stdout + p.stderr))
     return res
 
 

@@ -4,6 +4,8 @@
    into a 640x480 frame (SIM backend on any PC; the NV1 itself with /DQP_NV1). Textured patches come
    next (the full-speed path intercepts g3_draw_tmap before clipping; see docs/port-plan.md).
    -nvdump N writes frame N of a timedemo to nvframe.bmp. */
+#define WIN32_LEAN_AND_MEAN	/* dlgs.h #defines scr1, a parameter name in VECMAT.H */
+#include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdarg.h>
@@ -27,13 +29,38 @@ void *qp_alloc(size_t n) { void *p = calloc(1, n ? n : 1); if (!p) qp_fatal("qpn
 
 static int nv_up, nv_frame, nv_dump = -1;
 
+static HWND nv_wnd;
 static void nv_close(void) { if (nv_up) nvd_shutdown(); nv_up = 0; }
+/* qpplat.c's crash handler: the NV1 must be closed on every exit path */
+void qp_nv_crash_close(void) { nv_close(); }
+
+static LRESULT CALLBACK nv_wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
+{
+	if (m == WM_SETCURSOR) { SetCursor(NULL); return TRUE; }
+	return DefWindowProcA(h, m, w, l);
+}
 
 static void nv_open(void)
 {
 	int t;
 	if (nv_up) return;
+#ifdef QP_NV1
+	{	/* the NV1 build: fullscreen 640x480 popup over the 640x480x16 desktop */
+		WNDCLASSA wc;
+		memset(&wc, 0, sizeof(wc));
+		wc.lpfnWndProc = nv_wndproc; wc.hInstance = GetModuleHandle(NULL); wc.lpszClassName = "QuadPyroD1";
+		wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
+		RegisterClassA(&wc);
+		nv_wnd = CreateWindowA("QuadPyroD1", "QuadPyro Descent", WS_POPUP | WS_VISIBLE, 0, 0, 640, 480, NULL, NULL, wc.hInstance, NULL);
+		if (!nv_wnd) qp_fatal("qpnv: no window\n");
+		ShowCursor(FALSE);
+		SetFocus(nv_wnd);
+	}
+	if (!nvd_init(nv_wnd, 640, 480, 1, 0)) qp_fatal("qpnv: nvd_init (NV1) failed\n");
+#else
+	(void)nv_wndproc;
 	if (!nvd_init(NULL, 640, 480, 0, 0)) qp_fatal("qpnv: nvd_init failed\n");
+#endif
 	nv_up = 1;
 	atexit(nv_close);
 	if ((t = FindArg("-nvdump")) != 0 && Args[t + 1]) nv_dump = atoi(Args[t + 1]);
@@ -44,6 +71,14 @@ static void nv_open(void)
 void qp_nv_frame(void)
 {
 	if (!nv_up) { nv_open(); return; }
+	{
+		MSG msg;
+		while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessageA(&msg); }
+		if (GetAsyncKeyState(VK_ESCAPE) & 0x8000) {	/* until the DirectInput feed: Esc aborts */
+			fprintf(stderr, "qpnv: Esc: aborted at frame %d\n", nv_frame);
+			exit(2);	/* atexit: NvClose */
+		}
+	}
 	nvd_flip();
 	if (nv_frame == nv_dump) {
 		nvd_write_bmp("nvframe.bmp");

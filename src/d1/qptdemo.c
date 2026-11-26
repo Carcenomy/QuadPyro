@@ -5,6 +5,7 @@
 #include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 typedef long fix;
 int FindArg(char *s);
@@ -59,15 +60,17 @@ long qp_timedemo_frametime(void)
 
 void qp_timedemo_end(void)
 {
-	char line[512];
+	char line[512], host[64];
+	DWORD hl = sizeof(host);
 	double secs;
 	FILE *f;
 	if (!qp_timedemo_on) return;
 	secs = td_frames > 1 ? (double)(td_last.QuadPart - td_start.QuadPart) / (double)td_freq.QuadPart : 0;
-	sprintf(line, "timedemo %s frames=%ld seconds=%.3f fps=%.2f recorded_seconds=%.3f tmap=%ld flat=%ld upoly=%ld "
+	if (!GetComputerNameA(host, &hl)) strcpy(host, "UNKNOWN");
+	sprintf(line, "timedemo host=%s build=%s_%s %s frames=%ld seconds=%.3f fps=%.2f recorded_seconds=%.3f tmap=%ld flat=%ld upoly=%ld "
 		"min_ms=%.2f max_ms=%.2f "
 		"hist_ms[<10,<20,<33,<50,<67,<100,<200,>=200]=%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f\n",
-		td_name, td_frames, secs, secs > 0 ? (td_frames - 1) / secs : 0.0, nd_recorded_total / 65536.0,
+		host, __DATE__, __TIME__, td_name, td_frames, secs, secs > 0 ? (td_frames - 1) / secs : 0.0, nd_recorded_total / 65536.0,
 		qp_total_tmap, qp_total_flat, qp_total_poly, td_frames > 1 ? td_min : 0.0, td_max,
 		td_hist[0], td_hist[1], td_hist[2], td_hist[3], td_hist[4], td_hist[5], td_hist[6], td_hist[7]);
 	fputs(line, stdout);

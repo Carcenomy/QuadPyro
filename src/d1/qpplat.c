@@ -192,6 +192,7 @@ void init_interface_vars_to_assembler(void) { }
 
 /* ---- crash report: exception code and address on stderr (look the address up in d1game.map).
    The NV1 build's handler also closes the NV1 (NvClose on every exit path). ---- */
+void qp_nv_crash_close(void);
 static LONG WINAPI qp_crash(EXCEPTION_POINTERS *e)
 {
 	CONTEXT *c = e->ContextRecord;
@@ -205,9 +206,16 @@ static LONG WINAPI qp_crash(EXCEPTION_POINTERS *e)
 		fprintf(stderr, "\n");
 	}
 	fflush(stderr);
+	qp_nv_crash_close();	/* NvClose on every exit path */
 	return EXCEPTION_EXECUTE_HANDLER;
 }
-static int __cdecl crash_install(void) { SetUnhandledExceptionFilter(qp_crash); return 0; }
+static int __cdecl crash_install(void)
+{
+	if (strstr(GetCommandLineA(), "-errlog") && freopen("d1err.log", "w", stderr))
+		setvbuf(stderr, NULL, _IONBF, 0);
+	SetUnhandledExceptionFilter(qp_crash);
+	return 0;
+}
 #pragma data_seg(".CRT$XCU")
 static int (__cdecl *crash_install_ptr)(void) = crash_install;
 #pragma data_seg()

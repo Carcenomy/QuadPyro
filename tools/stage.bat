@@ -17,6 +17,11 @@ copy /y "%SRC%\qpnv1.exe" "%DST%\" >nul
 if errorlevel 1 goto nonv
 copy /y "%SRC%\buildnv.log" "%DST%\" >nul
 copy /y "%~dp0runnv1.bat" "%DST%\" >nul
+rem Parallax's game on the NV1 (tools\d1port.py + d1link.py), if built; DESCENT.DEM is never staged either
+if not exist "%SRC%\d1nv1.exe" goto nod1
+copy /y "%SRC%\d1nv1.exe" "%DST%\" >nul
+copy /y "%~dp0rund1.bat" "%DST%\" >nul
+:nod1
 echo STAGE OK: %DST%
 dir /b "%DST%"
 endlocal
