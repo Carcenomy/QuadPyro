@@ -67,6 +67,7 @@ const u16 *ntex_level(ntex *t, int i, int j)
 	if (j < 0) j = 0;
 	if (i > t->lw - 2 && t->lw >= 2) i = t->lw - 2;
 	if (j > t->lh - 2 && t->lh >= 2) j = t->lh - 2;
+	if (t->level) return t->level(t->user, i, j);
 	if (t->rip[i][j]) return t->rip[i][j];
 	bx = 1 << i; by = 1 << j;
 	w = t->w >> i; h = t->h >> j;

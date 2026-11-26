@@ -15,6 +15,9 @@ typedef struct {
 	int w, h, lw, lh;	/* base size (powers of two, 4..256) and their log2 */
 	int alpha;
 	u16 *rip[NTEX_MAXL][NTEX_MAXL];	/* [i][j]: (w >> i) x (h >> j), row-major */
+	/* optional: makes level (i, j) itself (owner-lit textures); else levels are box-filtered from [0][0] */
+	const u16 *(*level)(void *user, int i, int j);
+	void *user;
 } ntex;
 
 extern u16 Fade555[32][256];	/* palette index at light row (0 dark .. 31 full) -> RGB555 */

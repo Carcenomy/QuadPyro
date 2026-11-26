@@ -86,7 +86,8 @@ int native_bench(qscene *sc, const qendseq_opts *eo, const nr_opts *o, int hw, i
 {
 	enum { NS = 8 };
 	double per[NS], sub[NS], wt[NS], bake[NS], mx[NS], tex[NS], qp[NS], bp[NS], fill[NS], est[NS];
-	int nfr[NS], frame = 0, aborted = 0, k;
+	double prof[NS][NR_P_N + 1];	/* + the sequence step (endseq_frame) */
+	int nfr[NS], frame = 0, aborted = 0, k, j;
 	double tstart, tprev, c_start, c_end, cyc_per_ms;
 	char host[64], dir[MAX_PATH], path[MAX_PATH];
 	DWORD hl = sizeof(host);
@@ -95,7 +96,7 @@ int native_bench(qscene *sc, const qendseq_opts *eo, const nr_opts *o, int hw, i
 	HWND hw_wnd;
 	FILE *f;
 	MSG msg;
-	for (k = 0; k < NS; k++) { per[k] = sub[k] = wt[k] = bake[k] = mx[k] = tex[k] = qp[k] = bp[k] = fill[k] = est[k] = 0; nfr[k] = 0; }
+	for (k = 0; k < NS; k++) { per[k] = sub[k] = wt[k] = bake[k] = mx[k] = tex[k] = qp[k] = bp[k] = fill[k] = est[k] = 0; nfr[k] = 0; for (j = 0; j <= NR_P_N; j++) prof[k][j] = 0; }
 	if (!GetComputerNameA(host, &hl)) strcpy(host, "UNKNOWN");
 	memset(&wc, 0, sizeof(wc));
 	wc.lpfnWndProc = nb_wndproc; wc.hInstance = GetModuleHandle(NULL); wc.lpszClassName = "QuadPyroNV1";
@@ -125,10 +126,15 @@ int native_bench(qscene *sc, const qendseq_opts *eo, const nr_opts *o, int hw, i
 			double p = now - tprev;
 			nfr[s]++; per[s] += p; if (p > mx[s]) mx[s] = p;
 			sub[s] += Nvd.submit_cyc; wt[s] += nvd_wait_ms(); bake[s] += Nrs.bake_ms;
+			for (j = 0; j < NR_P_N; j++) prof[s][j] += Nrs.prof[j];
 			tex[s] += Nvd.texels; qp[s] += Nvd.qpatches; bp[s] += Nvd.bpatches; fill[s] += Nvd.fillpx; est[s] += model_ms();
 		}
 		tprev = now;
-		more = endseq_frame(sc, dt);
+		{
+			double c0 = nvd_rdtsc();
+			more = endseq_frame(sc, dt);
+			prof[s][NR_P_N] += nvd_rdtsc() - c0;
+		}
 		frame++;
 		if (!more || frame > 60 * 60 * 5) break;
 	}
@@ -159,6 +165,16 @@ int native_bench(qscene *sc, const qendseq_opts *eo, const nr_opts *o, int hw, i
 			k == EL_STOPPED ? "stopped" : k == EL_PANNING ? "panning" : k == EL_CHASING ? "chasing" : "?",
 			nfr[k], pm > 0 ? 1000.0 / pm : 0.0, pm, mx[k], sm, wt[k] / n, pm - sm - wt[k] / n, bake[k] / n,
 			qp[k] / n, bp[k] / n, tex[k] / n, fill[k] / n, est[k] / n);
+	}
+	fprintf(f, "CPU outside draw calls, ms per frame by section (seq = the sequence step):\n%-12s", "state");
+	for (j = 0; j < NR_P_N; j++) fprintf(f, " %8s", Nr_prof_names[j]);
+	fprintf(f, " %8s\n", "seq");
+	for (k = 0; k < NS; k++) {
+		if (!nfr[k]) continue;
+		fprintf(f, "%-12s", k == EL_FLYTHROUGH ? "flythrough" : k == EL_LOOKBACK ? "lookback" : k == EL_OUTSIDE ? "outside" :
+			k == EL_STOPPED ? "stopped" : k == EL_PANNING ? "panning" : k == EL_CHASING ? "chasing" : "off");
+		for (j = 0; j <= NR_P_N; j++) fprintf(f, " %8.2f", cyc_per_ms > 0 ? prof[k][j] / nfr[k] / cyc_per_ms : 0.0);
+		fprintf(f, "\n", "");
 	}
 	fprintf(f, "total        %6d frames in %.2f s (sequence %.2f s of game time)\n", frame, (tprev - tstart) / 1000.0, frame * dt);
 	if (f != stdout) { fclose(f); printf("bench: %s\n", path); }

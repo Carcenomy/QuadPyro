@@ -21,8 +21,12 @@ typedef struct {
 	int sides, side_patches, terrain_patches, model_pieces, sprites, stars;
 	int splits, culled, bakes;
 	double bake_ms;		/* texture baking done this frame (first sight of a side / model face) */
+	double prof[16];	/* CPU cycles per section (NR_P_*), exclusive, not counting time inside draw calls */
 } nr_stats;
 extern nr_stats Nrs;
+enum { NR_P_FRAME, NR_P_LIST, NR_P_LIGHT, NR_P_SIDE, NR_P_RELIGHT, NR_P_LEVEL, NR_P_MODEL, NR_P_MBAKE,
+	NR_P_SPRITE, NR_P_TERRAIN, NR_P_SKY, NR_P_COCKPIT, NR_P_MPIECE, NR_P_SPLIT, NR_P_LEAF, NR_P_CULL, NR_P_N };
+extern const char *const Nr_prof_names[NR_P_N];
 
 void nr_defaults(nr_opts *o);
 int nr_init(qscene *sc, const nr_opts *o);	/* after nvd_init: geometry, terrain textures, cockpit tiles */

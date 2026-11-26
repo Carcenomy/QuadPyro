@@ -37,6 +37,19 @@
 #include "model.h"
 
 nr_stats Nrs;
+const char *const Nr_prof_names[NR_P_N] = { "frame", "list", "light", "sides", "relight", "levels", "models", "mbake",
+	"sprites", "terrain", "sky", "cockpit", "mpieces", "split", "leaf", "cull" };
+/* CPU profile: cycles charged to the current section, minus time spent inside draw calls */
+static int pcur;
+static double plast, psub;
+static void pswitch(int k)
+{
+	double c = nvd_rdtsc();
+	Nrs.prof[pcur] += (c - plast) - (Nvd.submit_cyc - psub);
+	plast = c; psub = Nvd.submit_cyc; pcur = k;
+}
+static int ppush(int k) { int o = pcur; pswitch(k); return o; }
+static void pstart(void) { pcur = NR_P_FRAME; plast = nvd_rdtsc(); psub = Nvd.submit_cyc; }
 static sw_view cam;	/* camera + 3D window (only the projection fields; no pixels) */
 static const nr_opts *O;
 #define NEAR_Z 0.25
@@ -164,14 +177,14 @@ static int backfacing(const vec3 *g, int face)
 
 static void emit(const vec3 *g, ntex *tx, double s0, double s1, double t0, double t1, int depth, int face)
 {
-	int k, c, r, and_code = 0x1f, any_near = 0, ns, nt, split_s = 0, split_t = 0;
+	int k, c, r, and_code = 0x1f, any_near = 0, ns, nt, split_s = 0, split_t = 0, ppc = ppush(NR_P_CULL);
 	double rs = 1, rt = 1;
 	for (k = 0; k < 9; k++) {
 		int oc = outcode(g[k]);
 		and_code &= oc;
 		if (oc & 16) any_near = 1;
 	}
-	if (and_code || backfacing(g, face)) { Nrs.culled++; return; }
+	if (and_code || backfacing(g, face)) { Nrs.culled++; pswitch(ppc); return; }
 	ns = (int)((s1 - s0) * tx->w + 0.5);
 	nt = (int)((t1 - t0) * tx->h + 0.5);
 	if (!any_near) {	/* depth ratio along each axis */
@@ -192,10 +205,12 @@ static void emit(const vec3 *g, ntex *tx, double s0, double s1, double t0, doubl
 	if (depth >= MAX_DEPTH) split_s = split_t = 0;
 	if (ns < 8) split_s = 0;
 	if (nt < 8) split_t = 0;
+	pswitch(ppc);
 	if (split_s || split_t) {
 		int na = split_s ? 2 : 1, nb = split_t ? 2 : 1, a, b, order[4], nch = 0;
 		vec3 e[5][5], ch[4][9];
 		double cz[4], cs0[4], cs1[4], ct0[4], ct1[4];
+		int pp = ppush(NR_P_SPLIT);
 		Nrs.splits++;
 		for (a = 0; a <= 2 * na; a++)
 			for (b = 0; b <= 2 * nb; b++) e[a][b] = eval9(g, (double)a / (2 * na), (double)b / (2 * nb));
@@ -212,6 +227,7 @@ static void emit(const vec3 *g, ntex *tx, double s0, double s1, double t0, doubl
 		for (a = 0; a < nch; a++)	/* far first */
 			for (b = a + 1; b < nch; b++)
 				if (cz[order[b]] > cz[order[a]]) { int t = order[a]; order[a] = order[b]; order[b] = t; }
+		pswitch(pp);
 		for (a = 0; a < nch; a++) {
 			int i = order[a];
 			emit(ch[i], tx, cs0[i], cs1[i], ct0[i], ct1[i], depth + 1, face);
@@ -223,12 +239,13 @@ static void emit(const vec3 *g, ntex *tx, double s0, double s1, double t0, doubl
 		double ls = 0, lt = 0;
 		int li, lj, flat;
 		nvtexref ref;
+		int pp = ppush(NR_P_LEAF);
 		for (k = 0; k < 9; k++) project(g[k], p[k]);
 		for (r = 0; r < 3; r++) { double l = dist2(p[r], p[3 + r]) + dist2(p[3 + r], p[6 + r]); if (l > ls) ls = l; }
 		for (c = 0; c < 3; c++) { double l = dist2(p[c * 3], p[c * 3 + 1]) + dist2(p[c * 3 + 1], p[c * 3 + 2]); if (l > lt) lt = l; }
 		li = pick_level(ns, ls * O->density, tx->lw - 2);
 		lj = pick_level(nt, lt * O->density, tx->lh - 2);
-		ref.p = ntex_level(tx, li, lj);
+		{ int pp = ppush(NR_P_LEVEL); ref.p = ntex_level(tx, li, lj); pswitch(pp); }
 		ref.pitch = tx->w >> li;
 		ref.w = ns >> li; ref.h = nt >> lj;
 		ref.p += (int)(t0 * (tx->h >> lj) + 0.5) * ref.pitch + (int)(s0 * (tx->w >> li) + 0.5);
@@ -250,6 +267,7 @@ static void emit(const vec3 *g, ntex *tx, double s0, double s1, double t0, doubl
 			grow_points(p, 9, O->grow);
 			nvd_patch(&ref, (const float (*)[2])p, 9, tx->alpha);
 		}
+		pswitch(pp);
 	}
 }
 
@@ -267,7 +285,8 @@ typedef struct {
 	ntex *tex;	/* lit texels */
 	ubyte *idx;	/* unlit palette indices, same size */
 	int face, alpha, nolight, dead;
-	int vn[4], key[4];	/* corner vertices, corner light the texels were lit with */
+	int vn[4], key[4];	/* corner vertices, this frame's corner light (quarter fade rows) */
+	unsigned cur, *lkey;	/* key[] packed; per level: the key it was lit with */
 	double sl[4];	/* static corner light */
 } nside;
 static nside *Sides;
@@ -364,9 +383,11 @@ static double uvdist(const quvl *a, const quvl *b, int tw, int th)
 	return sqrt(du * du + dv * dv);
 }
 
+static const u16 *side_level(void *user, int i, int j);
+
 /* Once per side: the source texels it shows, resampled to a power-of-two image of palette indices
    at the source's texel density (255 = see-through, cutouts only), and its corners' vertices and
-   static light. Lighting it is then one fade-table lookup per texel (light_side). */
+   static light. Lighting it is then one fade-table lookup per texel (side_level). */
 static int prepare_side(nside *ns, int seg, int s)
 {
 	const qside *sd = &Mine.segments[seg].sides[s];
@@ -383,7 +404,18 @@ static int prepare_side(nside *ns, int seg, int s)
 	l1 = uvdist(&q[0], &q[3], bm->w, bm->h); l2 = uvdist(&q[1], &q[2], bm->w, bm->h);
 	H = pow2_at_least(l1 > l2 ? l1 : l2, 4, 256);
 	ns->idx = (ubyte *)qp_alloc(W * H);
-	for (y = 0; y < H; y++) {
+	if (!(bm->w & (bm->w - 1)) && !(bm->h & (bm->h - 1))) {	/* power-of-two source (all mine textures): 16.16 stepping */
+		int mw = bm->w - 1, mh = bm->h - 1;
+		for (y = 0; y < H; y++) {
+			double tt = (y + 0.5) / H, h0 = 0.5 / W;
+			double ul = (1 - tt) * q[0].u + tt * q[3].u, ur = (1 - tt) * q[1].u + tt * q[2].u;
+			double vl = (1 - tt) * q[0].v + tt * q[3].v, vr = (1 - tt) * q[1].v + tt * q[2].v;
+			int U = (int)floor((ul + (ur - ul) * h0) * bm->w * 65536.0), V = (int)floor((vl + (vr - vl) * h0) * bm->h * 65536.0);
+			int dU = (int)floor((ur - ul) * bm->w * 65536.0 / W), dV = (int)floor((vr - vl) * bm->h * 65536.0 / W);
+			ubyte *d = ns->idx + y * W;
+			for (x = 0; x < W; x++, U += dU, V += dV) *d++ = bm->data[((V >> 16) & mh) * bm->w + ((U >> 16) & mw)];
+		}
+	} else for (y = 0; y < H; y++) {
 		double tt = (y + 0.5) / H;
 		for (x = 0; x < W; x++) {
 			double ss = (x + 0.5) / W, w0 = (1 - ss) * (1 - tt), w1 = ss * (1 - tt), w2 = ss * tt, w3 = (1 - ss) * tt;
@@ -396,58 +428,72 @@ static int prepare_side(nside *ns, int seg, int s)
 		}
 	}
 	ns->tex = ntex_new(W, H, ns->alpha);
+	ns->tex->level = side_level; ns->tex->user = ns;
+	ns->lkey = (unsigned *)qp_alloc(NTEX_MAXL * NTEX_MAXL * sizeof(unsigned));
 	for (k = 0; k < 4; k++) {
 		ns->vn[k] = Mine.segments[seg].verts[Side_to_verts[s][k]];
 		ns->sl[k] = q[k].l;
-		ns->key[k] = -1;
 	}
 	return 1;
 }
 
-/* Light the side's texels: corner light in quarter fade rows (key, 0..127), interpolated bilinearly
-   across the side like the original's per-vertex light, floored to a fade row per texel. Integer
-   only; ~4k texels for a 64x64 side. */
-static void light_side(nside *ns)
+/* Light one level of a side, point-sampled from its palette-index image (Descent's own renderer
+   never filters either): corner light in quarter fade rows (key, 0..127) interpolated bilinearly
+   across the side like the original's per-vertex light, floored to a fade row per texel. Only the
+   level a patch streams is lit, and only when the side's light has changed since. Integer only. */
+static const u16 *side_level(void *user, int i, int j)
 {
-	int W = ns->tex->w, H = ns->tex->h, x, y;
-	u16 *d = ns->tex->rip[0][0], am = (u16)(ns->alpha ? 0x8000 : 0);
-	const ubyte *ix = ns->idx;
+	nside *ns = (nside *)user;
+	ntex *t = ns->tex;
+	int W = t->w >> i, H = t->h >> j, x, y, sx = 1 << i, sy = 1 << j, srcw = t->w;
+	u16 *d, am = (u16)(ns->alpha ? 0x8000 : 0);
+	int pp;
+	double t0;
+	if (t->rip[i][j] && ns->lkey[i * NTEX_MAXL + j] == ns->cur) return t->rip[i][j];
+	pp = ppush(NR_P_RELIGHT);
+	t0 = now_ms();
+	if (!t->rip[i][j]) { t->rip[i][j] = (u16 *)qp_alloc((size_t)W * H * sizeof(u16)); Ntex_bytes += (double)W * H * 2; }
+	d = t->rip[i][j];
 	for (y = 0; y < H; y++) {
+		const ubyte *ix = ns->idx + (y * sy + (sy >> 1)) * srcw + (sx >> 1);
 		int ty = ((2 * y + 1) << 15) / H;	/* (y + 0.5) / H in 0.16 */
 		int left = ns->key[0] * 16384 + (ns->key[3] - ns->key[0]) * (ty >> 2);	/* fade rows in 16.16 */
 		int right = ns->key[1] * 16384 + (ns->key[2] - ns->key[1]) * (ty >> 2);
 		int step = (right - left) / W, l = left + step / 2;
-		for (x = 0; x < W; x++, l += step, d++) {
-			int c = *ix++, row = l >> 16;
-			if (row < 0) row = 0; else if (row > 31) row = 31;
-			if (ns->alpha && c == 255) *d = 0;
-			else *d = (u16)((ns->nolight ? Raw555[c] : Fade555[row][c]) | am);
-		}
+		if (ns->nolight)
+			for (x = 0; x < W; x++, ix += sx) *d++ = (u16)((ns->alpha && *ix == 255) ? 0 : (Raw555[*ix] | am));
+		else if (!ns->alpha)
+			for (x = 0; x < W; x++, ix += sx, l += step) *d++ = Fade555[l >> 16][*ix];	/* keys 0..127: rows 0..31 */
+		else
+			for (x = 0; x < W; x++, ix += sx, l += step) *d++ = (u16)(*ix == 255 ? 0 : (Fade555[l >> 16][*ix] | am));
 	}
-	ntex_dirty(ns->tex);
+	ns->lkey[i * NTEX_MAXL + j] = ns->cur;
+	Nrs.bakes++; Nrs.bake_ms += now_ms() - t0;
+	pswitch(pp);
+	return t->rip[i][j];
 }
 
-static void draw_side(int seg, int s)
+static void draw_side_x(int seg, int s)
 {
 	nside *ns = &Sides[seg * 6 + s];
 	vec3 n = side_normal(seg, s);
-	int k, key[4], changed = 0;
+	int k;
 	if (vdot(vsub(cam.pos, ns->g[0]), n) <= 0) return;	/* back face (planar test, like the original) */
 	if (ns->dead) return;
 	if (!ns->tex && !prepare_side(ns, seg, s)) { ns->dead = 1; return; }
 	for (k = 0; k < 4; k++) {	/* MAX_LIGHT 1.0 */
 		double l = ns->nolight ? 1.0 : ns->sl[k] + (O->dynlight ? render_vertex_light(ns->vn[k]) : 0);
-		key[k] = l >= 1.0 ? 127 : l <= 0 ? 0 : (int)(l * 128.0);
-		if (key[k] != ns->key[k]) changed = 1;
+		ns->key[k] = l >= 1.0 ? 127 : l <= 0 ? 0 : (int)(l * 128.0);
 	}
-	if (changed) {
-		double t0 = now_ms();
-		for (k = 0; k < 4; k++) ns->key[k] = key[k];
-		light_side(ns);
-		Nrs.bakes++; Nrs.bake_ms += now_ms() - t0;
-	}
+	ns->cur = (unsigned)ns->key[0] | ((unsigned)ns->key[1] << 7) | ((unsigned)ns->key[2] << 14) | ((unsigned)ns->key[3] << 21);
 	Nrs.sides++;
 	emit_world(ns->g, ns->tex, ns->face);
+}
+static void draw_side(int seg, int s)
+{
+	int pp = ppush(NR_P_SIDE);
+	draw_side_x(seg, s);
+	pswitch(pp);
 }
 
 static void draw_object(const qobj *o, double light);
@@ -462,8 +508,10 @@ static int cmp_far(const void *a, const void *b)
 static void draw_mine(int start, int max)
 {
 	const int *list;
-	int n = render_list(&cam, start, max, &list), i, s, k;
+	int pp = ppush(NR_P_LIST), n = render_list(&cam, start, max, &list), i, s, k;
+	pswitch(NR_P_LIGHT);
 	if (O->dynlight) render_list_light();
+	pswitch(pp);
 	for (i = n - 1; i >= 0; i--) {	/* back to front */
 		int seg = list[i], m = 0;
 		ord_t ord[MAX_OBJECTS];
@@ -490,29 +538,68 @@ static void draw_mine(int start, int max)
 }
 
 /* ======================= models ======================= */
-typedef struct { int key, piece, row, w, h; ntex *t; } mface;
-#define MFACES 2048
+/* A model face piece: its source texels as palette indices (made once), lit per level on demand
+   with the face's current light row. Descent lights model faces by how squarely they face the
+   viewer, so rows change as the camera moves: only the level being streamed is relit. */
+typedef struct {
+	int key, piece, w, h, alpha, nolight, row;
+	ubyte *idx;
+	ntex *t;
+	unsigned char lrow[NTEX_MAXL * NTEX_MAXL];	/* row each level was lit with, 255 = never */
+} mface;
+#define MFACES 4096
 static mface mfaces[MFACES];
 typedef struct { double light; } mctx_n;
 
-static ntex *bake_piece(const sw_vert *a, const sw_vert *b, const sw_vert *c, const sw_vert *d, const qbitmap *bm, int W, int H, int row)
+static const u16 *mface_level(void *user, int i, int j)
 {
-	int x, y, alpha = (bm->flags & BM_FLAG_TRANSPARENT) != 0, nolight = (bm->flags & BM_FLAG_NO_LIGHTING) != 0;
-	ntex *t = ntex_new(W, H, alpha);
+	mface *mf = (mface *)user;
+	ntex *t = mf->t;
+	int W = t->w >> i, H = t->h >> j, x, y, sx = 1 << i, sy = 1 << j, pp;
+	u16 *d, am = (u16)(mf->alpha ? 0x8000 : 0);
+	const u16 *fade = mf->nolight ? Raw555 : Fade555[mf->row];
+	double t0;
+	if (t->rip[i][j] && mf->lrow[i * NTEX_MAXL + j] == mf->row) return t->rip[i][j];
+	pp = ppush(NR_P_RELIGHT);
+	t0 = now_ms();
+	if (!t->rip[i][j]) { t->rip[i][j] = (u16 *)qp_alloc((size_t)W * H * sizeof(u16)); Ntex_bytes += (double)W * H * 2; }
+	d = t->rip[i][j];
+	for (y = 0; y < H; y++) {
+		const ubyte *ix = mf->idx + (y * sy + (sy >> 1)) * t->w + (sx >> 1);
+		if (mf->alpha)
+			for (x = 0; x < W; x++, ix += sx) *d++ = (u16)(*ix == 255 ? 0 : (fade[*ix] | am));
+		else
+			for (x = 0; x < W; x++, ix += sx) *d++ = fade[*ix];
+	}
+	mf->lrow[i * NTEX_MAXL + j] = (unsigned char)mf->row;
+	Nrs.bakes++; Nrs.bake_ms += now_ms() - t0;
+	pswitch(pp);
+	return t->rip[i][j];
+}
+
+/* the piece's texels (uv bilinear over its corners, point-sampled from the bitmap), once */
+static void bake_piece(mface *mf, const sw_vert *a, const sw_vert *b, const sw_vert *c, const sw_vert *d, const qbitmap *bm, int W, int H)
+{
+	int x, y;
+	if (!mf->idx || mf->w * mf->h < W * H) { free(mf->idx); mf->idx = (ubyte *)qp_alloc(W * H); }
+	mf->alpha = (bm->flags & BM_FLAG_TRANSPARENT) != 0;
+	mf->nolight = (bm->flags & BM_FLAG_NO_LIGHTING) != 0;
 	for (y = 0; y < H; y++) {
 		double tt = (y + 0.5) / H;
 		for (x = 0; x < W; x++) {
 			double ss = (x + 0.5) / W, w0 = (1 - ss) * (1 - tt), w1 = ss * (1 - tt), w2 = ss * tt, w3 = (1 - ss) * tt;
 			double u = w0 * a->u + w1 * b->u + w2 * c->u + w3 * d->u, v = w0 * a->v + w1 * b->v + w2 * c->v + w3 * d->v;
-			int tu = (int)floor(u * bm->w), tv = (int)floor(v * bm->h), cc;
+			int tu = (int)floor(u * bm->w), tv = (int)floor(v * bm->h);
 			tu %= bm->w; if (tu < 0) tu += bm->w;
 			tv %= bm->h; if (tv < 0) tv += bm->h;
-			cc = bm->data[tv * bm->w + tu];
-			if (alpha && cc == 255) { t->rip[0][0][y * W + x] = 0; continue; }
-			t->rip[0][0][y * W + x] = (u16)((nolight ? Raw555[cc] : Fade555[row][cc]) | (alpha ? 0x8000 : 0));
+			mf->idx[y * W + x] = bm->data[tv * bm->w + tu];
 		}
 	}
-	return t;
+	if (mf->t) ntex_free(mf->t);
+	mf->t = ntex_new(W, H, mf->alpha);
+	mf->t->level = mface_level; mf->t->user = mf;
+	memset(mf->lrow, 255, sizeof(mf->lrow));
+	mf->w = W; mf->h = H;
 }
 
 /* one quad (or triangle: d == c) of a model face, corners a (s0,t0) b (s1,t0) c (s1,t1) d (s0,t1) */
@@ -532,36 +619,63 @@ static void model_piece(const sw_vert *a, const sw_vert *b, const sw_vert *c, co
 	lt = dist2(p[0], p[3]); if (dist2(p[1], p[2]) > lt) lt = dist2(p[1], p[2]);
 	us = sqrt((b->u - a->u) * (b->u - a->u) * bm->w * bm->w + (b->v - a->v) * (b->v - a->v) * bm->h * bm->h);
 	ut = sqrt((d->u - a->u) * (d->u - a->u) * bm->w * bm->w + (d->v - a->v) * (d->v - a->v) * bm->h * bm->h);
-	W = pow2_at_least(ls * O->density < us ? ls * O->density : us, 4, 64);
-	H = pow2_at_least(lt * O->density < ut ? lt * O->density : ut, 4, 64);
+	/* baked once per face piece and light row at the source's texel density (max 64); reduced
+	   levels come from its rip-map, so the piece's size on screen never forces a rebake */
+	W = pow2_at_least(us, 4, 64);
+	H = pow2_at_least(ut, 4, 64);
 	row = (int)(a->l * 32.0);
 	if (row < 0) row = 0; else if (row > 31) row = 31;
-	slot = (int)(((unsigned)key * 2654435761u + (unsigned)piece * 40503u + (unsigned)row * 977u + (unsigned)(W * 7 + H)) % MFACES);
-	mf = &mfaces[slot];
-	if (!mf->t || mf->key != key || mf->piece != piece || mf->row != row || mf->w != W || mf->h != H) {
+	slot = (int)(((unsigned)key * 2654435761u + (unsigned)piece * 40503u) % MFACES);
+	for (k = 0; k < 8; k++) {	/* linear probe; a miss takes a free slot, else the home slot */
+		mf = &mfaces[(slot + k) % MFACES];
+		if (mf->t && mf->key == key && mf->piece == piece && mf->w == W && mf->h == H) break;
+	}
+	if (k == 8) {
 		double t0 = now_ms();
-		if (mf->t) ntex_free(mf->t);
-		mf->t = bake_piece(a, b, c, d, bm, W, H, row);
-		mf->key = key; mf->piece = piece; mf->row = row; mf->w = W; mf->h = H;
+		for (k = 0; k < 8 && mfaces[(slot + k) % MFACES].t; k++) ;
+		mf = &mfaces[(slot + (k < 8 ? k : 0)) % MFACES];
+		{ int pp = ppush(NR_P_MBAKE); bake_piece(mf, a, b, c, d, bm, W, H); pswitch(pp); }
+		mf->key = key; mf->piece = piece;
 		Nrs.bakes++; Nrs.bake_ms += now_ms() - t0;
+	}
+	mf->row = row;
+	Nrs.model_pieces++;
+	{	/* depth nearly constant across the piece (all but big near faces): a BTex from the corners */
+		double zmin = a->p.z, zmax = a->p.z;
+		for (k = 1; k < 4; k++) { if (cv[k]->p.z < zmin) zmin = cv[k]->p.z; if (cv[k]->p.z > zmax) zmax = cv[k]->p.z; }
+		if (zmax < zmin * 1.15) {
+			float q[4][2];
+			nvtexref ref;
+			int li = pick_level(W, ls * O->density, mf->t->lw - 2), lj = pick_level(H, lt * O->density, mf->t->lh - 2);
+			{ int pp = ppush(NR_P_LEVEL); ref.p = ntex_level(mf->t, li, lj); pswitch(pp); }
+			ref.pitch = W >> li; ref.w = W >> li; ref.h = H >> lj;
+			q[0][0] = p[0][0]; q[0][1] = p[0][1];	/* TL = a (s0, t0) */
+			q[1][0] = p[3][0]; q[1][1] = p[3][1];	/* BL = d (s0, t1) */
+			q[2][0] = p[1][0]; q[2][1] = p[1][1];	/* TR = b (s1, t0) */
+			q[3][0] = p[2][0]; q[3][1] = p[2][1];	/* BR = c (s1, t1) */
+			grow_points(q, 4, O->grow);
+			nvd_patch(&ref, (const float (*)[2])q, 4, mf->t->alpha);
+			return;
+		}
 	}
 	/* bilinear in 3D, projected at 9 points: perspective for big near faces, flat ones go as BTex */
 	for (k = 0; k < 9; k++) {
 		double s = (k / 3) * 0.5, t = (k % 3) * 0.5;
 		g[k] = vadd(vadd(vscale(a->p, (1 - s) * (1 - t)), vscale(b->p, s * (1 - t))), vadd(vscale(c->p, s * t), vscale(d->p, (1 - s) * t)));
 	}
-	Nrs.model_pieces++;
 	emit(g, mf->t, 0, 1, 0, 1, MAX_DEPTH, 0);	/* no splits: models are small and never cross the near plane here */
 }
 
 static void m_tmap(void *ctx, const sw_vert *v, int n, const qbitmap *bm, int key)
 {
-	int i, piece = 0;
+	int i, piece = 0, pp;
 	(void)ctx;
 	if (!bm || n < 3) return;
-	if (n == 3) { model_piece(&v[0], &v[1], &v[2], &v[2], bm, key, 0); return; }
+	pp = ppush(NR_P_MPIECE);
+	if (n == 3) { model_piece(&v[0], &v[1], &v[2], &v[2], bm, key, 0); pswitch(pp); return; }
 	for (i = 1; i + 2 < n; i += 2, piece++) model_piece(&v[0], &v[i], &v[i + 1], &v[i + 2], bm, key, piece);
 	if (i + 1 < n) model_piece(&v[0], &v[i], &v[i + 1], &v[i + 1], bm, key, piece);
+	pswitch(pp);
 }
 
 static void m_flat(void *ctx, const vec3 *p, int n, int colour)
@@ -579,7 +693,7 @@ static void m_flat(void *ctx, const vec3 *p, int n, int colour)
 	}
 }
 
-static void draw_model(int model, vec3 pos, const mat3 *orient, double light)
+static void draw_model_x(int model, vec3 pos, const mat3 *orient, double light)
 {
 	model_emitter em;
 	mctx_n mc;
@@ -587,9 +701,15 @@ static void draw_model(int model, vec3 pos, const mat3 *orient, double light)
 	em.flat = m_flat; em.tmap = m_tmap; em.ctx = &mc;
 	draw_polygon_model_ex(&cam, model, pos, orient, light, &em);
 }
+static void draw_model(int model, vec3 pos, const mat3 *orient, double light)
+{
+	int pp = ppush(NR_P_MODEL);
+	draw_model_x(model, pos, orient, light);
+	pswitch(pp);
+}
 
 /* ======================= sprites ======================= */
-static void draw_sprite(vec3 p, double w, double h, const qbitmap *bm)	/* view space, half sizes */
+static void draw_sprite_x(vec3 p, double w, double h, const qbitmap *bm)	/* view space, half sizes */
 {
 	ntex *t = ntex_of_bitmap(bm);
 	float q[4][2];
@@ -608,6 +728,12 @@ static void draw_sprite(vec3 p, double w, double h, const qbitmap *bm)	/* view s
 	ref.p = ntex_level(t, li, lj); ref.pitch = t->w >> li; ref.w = t->w >> li; ref.h = t->h >> lj;
 	Nrs.sprites++;
 	nvd_patch(&ref, (const float (*)[2])q, 4, t->alpha);
+}
+static void draw_sprite(vec3 p, double w, double h, const qbitmap *bm)
+{
+	int pp = ppush(NR_P_SPRITE);
+	draw_sprite_x(p, w, h, bm);
+	pswitch(pp);
 }
 
 static double anim_time;
@@ -709,7 +835,7 @@ static int terrain_backfacing(const tpatch *tp)
 
 static void mine_through_exit(qscene *sc);
 
-static void draw_terrain(qscene *sc, int with_mine)
+static void draw_terrain_x(qscene *sc, int with_mine)
 {
 	ord_t *ord = (ord_t *)malloc(ntp * sizeof(ord_t));
 	int k, exit_left = 0;
@@ -722,6 +848,12 @@ static void draw_terrain(qscene *sc, int with_mine)
 		if (tp->exit_cell && --exit_left == 0 && with_mine) mine_through_exit(sc);	/* TERRAIN.C draw_cell: the tunnel, then nearer ground over it */
 	}
 	free(ord);
+}
+static void draw_terrain(qscene *sc, int with_mine)
+{
+	int pp = ppush(NR_P_TERRAIN);
+	draw_terrain_x(sc, with_mine);
+	pswitch(pp);
 }
 
 /* RENDER.C clips everything past a portal to the portal's screen rectangle: the mine seen from
@@ -761,13 +893,14 @@ static void mine_through_exit(qscene *sc)
 
 /* ======================= sky ======================= */
 static u16 star_col[MAX_STARS];
+static vec3 star_dir[MAX_STARS];	/* world directions (fixed: computed at init) */
 
-static void draw_stars(const qscene *sc)
+static void draw_stars_x(const qscene *sc)
 {
 	int i, sz = nvd_width() / 320;
 	if (sz < 1) sz = 1;
 	for (i = 0; i < MAX_STARS; i++) {
-		vec3 d = vrotate(vunrotate(sc->stars[i], &sc->surface_orient), &cam.orient);
+		vec3 d = vrotate(star_dir[i], &cam.orient);
 		float p[2];
 		int x, y;
 		if (d.z <= 0) continue;
@@ -778,9 +911,15 @@ static void draw_stars(const qscene *sc)
 		nvd_rect(x, y, x + sz, y + sz, star_col[i]);
 	}
 }
+static void draw_stars(const qscene *sc)
+{
+	int pp = ppush(NR_P_SKY);
+	draw_stars_x(sc);
+	pswitch(pp);
+}
 
 /* g3_draw_rod_tmap: a quad from bot to top, perpendicular to the view ray (the planet) */
-static void draw_rod(const qbitmap *bm, vec3 bot, double bw, vec3 top, double tw)
+static void draw_rod_x(const qbitmap *bm, vec3 bot, double bw, vec3 top, double tw)
 {
 	double ry = cam.sy / cam.sx;
 	vec3 delta = vsub(top, bot), n, ofs, v[4];
@@ -806,6 +945,12 @@ static void draw_rod(const qbitmap *bm, vec3 bot, double bw, vec3 top, double tw
 	ref.p = ntex_level(t, li, lj); ref.pitch = t->w >> li; ref.w = t->w >> li; ref.h = t->h >> lj;
 	Nrs.sprites++;
 	nvd_patch(&ref, (const float (*)[2])q, 4, t->alpha);
+}
+static void draw_rod(const qbitmap *bm, vec3 bot, double bw, vec3 top, double tw)
+{
+	int pp = ppush(NR_P_SKY);
+	draw_rod_x(bm, bot, bw, top, tw);
+	pswitch(pp);
 }
 
 /* ======================= cockpit ======================= */
@@ -859,7 +1004,7 @@ static void build_cockpit(void)
 		x, hole[0], hole[1], hole[2], hole[3]);
 }
 
-static void draw_cockpit(int all)
+static void draw_cockpit_x(int all)
 {
 	int i;
 	for (i = 0; i < nct; i++) {
@@ -875,6 +1020,12 @@ static void draw_cockpit(int all)
 		nvd_patch(&ref, (const float (*)[2])q, 4, c->t->alpha);
 	}
 }
+static void draw_cockpit(int all)
+{
+	int pp = ppush(NR_P_COCKPIT);
+	draw_cockpit_x(all);
+	pswitch(pp);
+}
 
 /* ======================= frame ======================= */
 int nr_init(qscene *sc, const nr_opts *o)
@@ -884,11 +1035,23 @@ int nr_init(qscene *sc, const nr_opts *o)
 	O = o;
 	ntex_init_palette();
 	build_side_grids();
+	{	/* every solid side's texels at load, like the original's level load (none mid-sequence) */
+		double t0 = now_ms();
+		int sg, sd, n = 0;
+		for (sg = 0; sg < Mine.num_segments; sg++)
+			for (sd = 0; sd < 6; sd++)
+				if (render_side_drawn(sg, sd)) {
+					nside *ns = &Sides[sg * 6 + sd];
+					if (prepare_side(ns, sg, sd)) n++; else ns->dead = 1;
+				}
+		qp_log("nr: %d sides prepared in %.0f ms\n", n, now_ms() - t0);
+	}
 	build_terrain(sc);
 	build_cockpit();
 	for (i = 0; i < MAX_STARS; i++) {
 		if ((i & 63) == 0) { col = Raw555[pal_closest(intensity * 2, intensity * 2, intensity * 2)]; intensity -= 3; }
 		star_col[i] = (u16)col;
+		star_dir[i] = vunrotate(sc->stars[i], &sc->surface_orient);
 	}
 	qp_log("nr: init, %d sides, textures %.0f KB\n", nsides, Ntex_bytes / 1024);
 	return 1;
@@ -981,6 +1144,7 @@ void nr_frame(qscene *sc, const qendseq_opts *eo, const nr_opts *o)
 	endseq_view(&ev, eo);
 	anim_time = endseq_time();
 	nvd_begin_frame();
+	pstart();
 	mode = ev.mode;
 	if (mode == CM_FULL_COCKPIT && !have_cockpit) mode = CM_FULL_SCREEN;
 	if (mode != last_mode) { last_mode = mode; mode_frames = 0; }
@@ -1001,6 +1165,7 @@ void nr_frame(qscene *sc, const qendseq_opts *eo, const nr_opts *o)
 	nvd_noclip();
 	if (mode == CM_FULL_COCKPIT) draw_cockpit(mode_frames < 2);
 	mode_frames++;
+	pswitch(NR_P_FRAME);
 	nvd_flip();
 }
 

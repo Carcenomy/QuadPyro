@@ -16,6 +16,7 @@ typedef struct {
 	const qpolymodel *pm;
 	vec3 pos; mat3 orient;		/* model placement */
 	vec3 eye_m, fwd_m;		/* eye position and view forward in model space */
+	vec3 mr, mu, mf, mt;		/* model space -> view space in one step: rows and translation */
 	double light;
 	int faces;
 	int modelnum;
@@ -32,7 +33,7 @@ static void defpoints(mctx *c, const ubyte *src, int start, int n, vec3 off)
 	for (i = 0; i < n && start + i < MAX_POINTS; i++) {
 		vec3 m = vadd(rdv(src + i * 12), off);
 		pts_model[start + i] = m;
-		pts_view[start + i] = sw_to_view(c->vw, vadd(c->pos, vunrotate(m, &c->orient)));
+		pts_view[start + i] = v3(vdot(c->mr, m) + c->mt.x, vdot(c->mu, m) + c->mt.y, vdot(c->mf, m) + c->mt.z);
 	}
 }
 
@@ -149,6 +150,9 @@ int draw_polygon_model_ex(sw_view *vw, int modelnum, vec3 pos, const mat3 *orien
 	c.vw = vw; c.pm = pm; c.pos = pos; c.orient = *orient; c.light = light; c.modelnum = modelnum; c.em = em;
 	c.eye_m = vrotate(vsub(vw->pos, pos), orient);
 	c.fwd_m = vrotate(vw->orient.fvec, orient);
+	/* view = R_view (pos + O^T m - eye): rows R_view's axes taken into model space */
+	c.mr = vrotate(vw->orient.rvec, orient); c.mu = vrotate(vw->orient.uvec, orient); c.mf = vrotate(vw->orient.fvec, orient);
+	c.mt = sw_to_view(vw, pos);
 	walk(&c, pm->data, 0, v3(0, 0, 0), 0);
 	return c.faces;
 }

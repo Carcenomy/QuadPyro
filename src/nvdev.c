@@ -420,8 +420,10 @@ void nvd_rect(int x0, int y0, int x1, int y1, unsigned rgb555)
 #endif
 	{
 		int y, x;
+		double c0s = nvd_rdtsc();
 		for (y = y0; y < y1; y++)
 			for (x = x0; x < x1; x++) sim[y * scr_w + x] = (u16)rgb555;
+		Nvd.submit_cyc += nvd_rdtsc() - c0s;
 	}
 }
 
@@ -450,8 +452,11 @@ void nvd_tri(const float p[3][2], unsigned rgb555)
 	{
 		double x[3], y[3], u[3] = { 0, 0, 0 }, v[3] = { 0, 0, 0 };
 		int i;
+		double c0s;
 		for (i = 0; i < 3; i++) { x[i] = p[i][0]; y[i] = p[i][1]; }
+		c0s = nvd_rdtsc();
 		sim_tri(x, y, u, v, NULL, 0, (int)(rgb555 & 0x7fff) | 0x10000);
+		Nvd.submit_cyc += nvd_rdtsc() - c0s;
 	}
 }
 
@@ -465,7 +470,11 @@ void nvd_patch(const nvtexref *t, const float (*pts)[2], int npts, int alpha)
 	if (use_hw) { double c0 = nvd_rdtsc(); hw_patch(t, pts, npts, alpha); Nvd.submit_cyc += nvd_rdtsc() - c0; return; }
 #endif
 
-	sim_patch(t, pts, npts, alpha);
+	{	/* the sim's drawing counts as time in draw calls too, so the CPU split matches the NV1 run's */
+		double c0s = nvd_rdtsc();
+		sim_patch(t, pts, npts, alpha);
+		Nvd.submit_cyc += nvd_rdtsc() - c0s;
+	}
 }
 
 void nvd_flip(void)

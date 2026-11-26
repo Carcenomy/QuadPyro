@@ -11,7 +11,7 @@ typedef struct { double x, y, z; } vec3;
 typedef struct { vec3 rvec, uvec, fvec; } mat3;
 
 #define F1_0 65536.0
-#define FIX2D(f) ((double)(f) / F1_0)
+#define FIX2D(f) ((double)(f) * (1.0 / F1_0))	/* exact: F1_0 is a power of two; a multiply, not an FPU divide */
 
 /* vecmat.c */
 vec3 v3(double x, double y, double z);
