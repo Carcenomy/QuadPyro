@@ -1,0 +1,75 @@
+/* qptdemo.c: timedemo. `-timedemo FILE` (with -notitles) plays a Descent demo straight from
+   start-up through Parallax's NEWDEMO, rendering each recorded frame once, then prints raw numbers
+   and exits: frames, wall seconds, frames per second, and the frame-time spread. Also appended to
+   timedemo.log in the working directory. Nothing is averaged across runs or combined. */
+#include <windows.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+typedef long fix;
+int FindArg(char *s);
+extern char *Args[];
+extern fix nd_recorded_time;	/* NEWDEMO.C: the last frame's recorded time */
+extern fix nd_recorded_total;	/* NEWDEMO.C: recorded time so far */
+extern long qp_total_tmap, qp_total_flat, qp_total_poly;	/* qptmap.c */
+
+int qp_timedemo_on;
+static char *td_name;
+static int td_checked;
+static LARGE_INTEGER td_freq, td_start, td_last;
+static long td_frames;
+static double td_min = 1e9, td_max, td_hist[8];	/* ms buckets: <10 <20 <33 <50 <67 <100 <200 >= */
+
+char *qp_timedemo_name(void)
+{
+	if (!td_checked) {
+		int t = FindArg("-timedemo");
+		td_checked = 1;
+		if (t && Args[t + 1]) {
+			td_name = Args[t + 1];
+			qp_timedemo_on = 1;
+		}
+	}
+	return td_name;
+}
+
+/* called from calc_frame_time once per frame while timing */
+long qp_timedemo_frametime(void)
+{
+	LARGE_INTEGER n;
+	QueryPerformanceCounter(&n);
+	if (!td_frames) {
+		QueryPerformanceFrequency(&td_freq);
+		td_start = n;
+	} else {
+		double ms = (double)(n.QuadPart - td_last.QuadPart) * 1000.0 / (double)td_freq.QuadPart;
+		static const double edge[7] = { 10, 20, 33.4, 50, 66.7, 100, 200 };
+		int b = 0;
+		while (b < 7 && ms >= edge[b]) b++;
+		td_hist[b]++;
+		if (ms < td_min) td_min = ms;
+		if (ms > td_max) td_max = ms;
+	}
+	td_last = n;
+	td_frames++;
+	return nd_recorded_time > 0 ? nd_recorded_time : 65536 / 30;
+}
+
+void qp_timedemo_end(void)
+{
+	char line[512];
+	double secs;
+	FILE *f;
+	if (!qp_timedemo_on) return;
+	secs = td_frames > 1 ? (double)(td_last.QuadPart - td_start.QuadPart) / (double)td_freq.QuadPart : 0;
+	sprintf(line, "timedemo %s frames=%ld seconds=%.3f fps=%.2f recorded_seconds=%.3f tmap=%ld flat=%ld upoly=%ld "
+		"min_ms=%.2f max_ms=%.2f "
+		"hist_ms[<10,<20,<33,<50,<67,<100,<200,>=200]=%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f\n",
+		td_name, td_frames, secs, secs > 0 ? (td_frames - 1) / secs : 0.0, nd_recorded_total / 65536.0,
+		qp_total_tmap, qp_total_flat, qp_total_poly, td_frames > 1 ? td_min : 0.0, td_max,
+		td_hist[0], td_hist[1], td_hist[2], td_hist[3], td_hist[4], td_hist[5], td_hist[6], td_hist[7]);
+	fputs(line, stdout);
+	fflush(stdout);
+	if ((f = fopen("timedemo.log", "a")) != NULL) { fputs(line, f); fclose(f); }
+	exit(0);	/* atexit handlers run: gr_close, key_close, and the NV1 close */
+}

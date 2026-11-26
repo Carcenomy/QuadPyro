@@ -48,6 +48,19 @@ RLE_DECODE_C = '''int gr_rle_decode_asm( ubyte * src, ubyte * dest )
 }'''
 
 REGEX = [
+    # ---- timedemo (src/d1/qptdemo.c): -timedemo FILE plays FILE from start-up, one recorded frame per
+    # rendered frame (playback style pinned to NORMAL: no interpolating or skipping), FrameTime =
+    # the recorded frame time, and reports raw frame counts and times at the end of the demo.
+    ('MAIN/INFERNO.C', r'if \(Auto_demo\)\s*\{\s*newdemo_start_playback\("DESCENT.DEM"\);',
+     'if (qp_timedemo_name()) {	/* qp: timedemo */\n\t\tnewdemo_start_playback(qp_timedemo_name());\n'
+     '\t\tif (Newdemo_state == ND_STATE_PLAYBACK) Function_mode = FMODE_GAME;\n\t} else if (Auto_demo)\t{\n'
+     '\t\tnewdemo_start_playback("DESCENT.DEM");', 1),
+    ('MAIN/INFERNO.C', r'if \(!Auto_demo\) \t\{\n\t\tkey_flush\(\);\n\t\tRegisterPlayer\(\);',
+     'if (!Auto_demo && !qp_timedemo_name()) \t{	/* qp: no pilot prompt when timing, as for -autodemo */\n\t\tkey_flush();\n\t\tRegisterPlayer();', 1),
+    ('MAIN/NEWDEMO.C', r'if \(\(playback_style == NORMAL_PLAYBACK\) && \(NewdemoFrameCount > 10\)\)',
+     'if (!qp_timedemo_on && (playback_style == NORMAL_PLAYBACK) && (NewdemoFrameCount > 10))	/* qp */', 2),
+    ('MAIN/NEWDEMO.C', r'^(void newdemo_stop_playback\(\)\s*\{)', r'\1\n\tqp_timedemo_end();	/* qp: report and exit when timing */', 1),
+    ('MAIN/GAME.C', r'(\tlast_timer_value = timer_value;\n)', r'\1\tif (qp_timedemo_on) FrameTime = qp_timedemo_frametime();	/* qp */\n', 1),
     # ---- 2D/GR.C: canvas and mode logic kept; the screen of every mode becomes a linear memory
     # buffer (qp_screen_buffer, presented through the NV1); VGA/BIOS probing and the BIOS data area
     # (text mode save/restore, cursor) go.

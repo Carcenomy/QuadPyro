@@ -10,6 +10,7 @@
 
 fix timer_get_fixed_seconds(void);
 static long n_tmap, n_flat, n_poly, n_verts;
+long qp_total_tmap, qp_total_flat, qp_total_poly;	/* whole run: timedemo report */
 static fix next_report;
 
 static void report(void)
@@ -23,6 +24,6 @@ static void report(void)
 	next_report = t + 2 * 65536;
 }
 
-void draw_tmap(grs_bitmap *bp, int nverts, g3s_point **vertbuf) { (void)bp; (void)vertbuf; n_tmap++; n_verts += nverts; report(); }
-void draw_tmap_flat(grs_bitmap *bp, int nverts, g3s_point **vertbuf) { (void)bp; (void)vertbuf; n_flat++; n_verts += nverts; report(); }
-void gr_upoly_tmap(int nverts, int *vert) { (void)vert; n_poly++; n_verts += nverts; report(); }
+void draw_tmap(grs_bitmap *bp, int nverts, g3s_point **vertbuf) { (void)bp; (void)vertbuf; n_tmap++; qp_total_tmap++; n_verts += nverts; report(); }
+void draw_tmap_flat(grs_bitmap *bp, int nverts, g3s_point **vertbuf) { (void)bp; (void)vertbuf; n_flat++; qp_total_flat++; n_verts += nverts; report(); }
+void gr_upoly_tmap(int nverts, int *vert) { (void)vert; n_poly++; qp_total_poly++; n_verts += nverts; report(); }

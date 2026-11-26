@@ -81,6 +81,12 @@ void qp_enable(void);
    (0xE0 / 0xE1 prefixes included) by our input layer */
 void key_handler_qp(unsigned char qp_sc);
 
+/* timedemo (qptdemo.c) */
+extern int qp_timedemo_on;
+char *qp_timedemo_name(void);
+void qp_timedemo_end(void);
+long qp_timedemo_frametime(void);
+
 /* 2D/GR.C: the memory buffer that stands in for the screen of a w x h mode (qpplat.c) */
 unsigned char *qp_screen_buffer(int w, int h);
 
