@@ -13,6 +13,8 @@ ran on 486s; rendering was always the cost).
 - **Struct packing:** Watcom built with byte packing (CONFIG.C / DIGI.C / DIGICOMP.C force
   `pack(4)` explicitly). The game freads whole structs: build Parallax code with `/Zp1`, keep their
   explicit `pack(4)` blocks.
+- **char signedness:** Watcom's plain `char` is unsigned (its -j makes it signed); VC6's is signed.
+  Build Parallax code with `/J`.
 - **Fixed-point maths:** FIX.H (10) and VECMAT.H (46) are Watcom `#pragma aux` inline asm, plus
   FIX.ASM, VECMAT.ASM, DIV. Transliterate instruction for instruction to VC6 `__asm` so rounding
   (imul/shrd, idiv truncation, the sqrt and sin/cos/acos table code) is bit-identical. D1X's C
