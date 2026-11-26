@@ -14,6 +14,21 @@ Force-included into every file: src/d1/qpcompat.h (DOS keywords, REGS/int386 tha
 """
 
 PATCHES = [
+    # ---- BIOS/KEY.C: Parallax's keyboard code kept; its int 9 handler becomes a function our input
+    # layer feeds raw scancode bytes (DirectInput keyboard codes are set-1 scancodes). Only the
+    # hardware access goes: port 0x60 read, port 0x61/PIC acknowledge, BIOS data area, vector hooks.
+    ('BIOS/KEY.C', 'void __interrupt __far key_handler()', 'void key_handler(unsigned char qp_sc)', 1),
+    ('BIOS/KEY.C', 'scancode = inp( 0x60 );', 'scancode = qp_sc;	/* qp: fed by the input layer */', 1),
+    ('BIOS/KEY.C', '*(ushort *)0x41a=*(ushort *)0x41c;', '/* qp: no BIOS keyboard buffer */', 2),
+    ('BIOS/KEY.C', '*(ubyte *)0x417 = 0;', '', 1),
+    ('BIOS/KEY.C', '*(ubyte *)0x418 = 0;', '', 1),
+    ('BIOS/KEY.C', 'key_data.prev_int_9 = _dos_getvect( 9 );', '/* qp: no vector hook */', 1),
+    ('BIOS/KEY.C', '_dos_setvect( 9, key_handler );', '', 1),
+    ('BIOS/KEY.C', '_dos_setvect( 9, key_data.prev_int_9 );', '', 1),
+    # JWasm vs MASM: the MASM 5 idiom `size TYPE[reg]` means [reg + size TYPE] (same encoding). As d1bench.
+    ('3D/ROD.ASM', 'lea	ebp,size g3s_point[eax]', 'lea	ebp,[eax + size g3s_point]', 1),
+    # COFF has no segment groups; in the flat model DGROUP changes no encoding
+    ('2D/LINEAR.ASM', 'DGROUP  GROUP _DATA', '; qp: DGROUP GROUP _DATA (no groups in COFF; flat model)', 1),
     # GAMESEQ.C declares and uses it as void (a newmenu callback, returns nothing); NETWORK.H said int.
     # Same fix as d1bench.
     ('LIB/NETWORK.H', 'int network_endlevel_poll2(', 'void network_endlevel_poll2(', 1),
@@ -33,6 +48,24 @@ RLE_DECODE_C = '''int gr_rle_decode_asm( ubyte * src, ubyte * dest )
 }'''
 
 REGEX = [
+    # ---- 2D/GR.C: canvas and mode logic kept; the screen of every mode becomes a linear memory
+    # buffer (qp_screen_buffer, presented through the NV1); VGA/BIOS probing and the BIOS data area
+    # (text mode save/restore, cursor) go.
+    ('2D/GR.C', r'^(int isvga\(\)\s*)\{.*?^\}', r'\1{ return 1; }	/* qp: Win95 machine */', 1),
+    ('2D/GR.C', r'^(int gr_mode13_checkmode\(\)\s*)\{.*?^\}', r'\1{ return 0; }	/* qp */', 1),
+    ('2D/GR.C', r'^(int gr_save_mode\(\)\s*)\{.*?^\}', r'\1{ return 0; }	/* qp: no text screen to save */', 1),
+    ('2D/GR.C', r'^(void gr_restore_mode\(\)\s*)\{.*?^\}', r'\1{ }	/* qp */', 1),
+    ('2D/GR.C', r'^(ubyte is_graphics_mode\(\)\s*)\{.*?^\}', r'\1{ return 1; }	/* qp */', 1),
+    ('2D/GR.C', r'^(void gr_setcursor\(ubyte x, ubyte y, ubyte sline, ubyte eline\)\s*)\{.*?^\}', r'\1{ }	/* qp */', 1),
+    ('2D/GR.C', r'^(void gr_getcursor\(ubyte \*x, ubyte \*y, ubyte \* sline, ubyte \* eline\)\s*)\{.*?^\}',
+     r'\1{ *x = *y = *sline = *eline = 0; }	/* qp */', 1),
+    ('2D/GR.C', r'data = 0xA0000;', 'data = (unsigned)qp_screen_buffer(w, h);	/* qp */', 3),
+    ('2D/GR.C', r't=BM_SVGA; data = 0;', 't=BM_LINEAR; data = (unsigned)qp_screen_buffer(w, h);	/* qp */', None),
+    ('2D/GR.C', r'r = w / 4;t = BM_MODEX; data = 0;', 'r = w; t = BM_LINEAR; data = (unsigned)qp_screen_buffer(w, h);	/* qp */', 1),
+    # BIOS/KEY.C: the handler's name (lock_region size calc included) -> key_handler_qp, and drop the
+    # keyboard controller / PIC acknowledge at its end
+    ('BIOS/KEY.C', r'\bkey_handler\b', 'key_handler_qp', None),
+    ('BIOS/KEY.C', r'\ttemp = inp\(0x61\);.*?outp\( 0x20, 0x20 \);[^\n]*', '\t/* qp: no keyboard controller / PIC acknowledge */', 1),
     # Watcom inline asm (#pragma aux) for the bitmap RLE decoder. VC6 cannot take Watcom pragma
     # bodies; this is the same algorithm in C: a byte with the top 3 bits set (0xE0) is a run of
     # (byte & 31) copies of the next byte, count 0 ends the stream, any other byte is a literal.

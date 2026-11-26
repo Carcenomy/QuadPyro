@@ -65,4 +65,23 @@ void qp_srand(unsigned seed);
 #define rand qp_rand
 #define srand qp_srand
 
+/* Port I/O and interrupt masking (VGA palette/registers, keyboard controller, PIT, PIC). A Win32
+   process may not do these; they are no-ops here (inp reads 0). Video and input go through our own
+   layers; nothing gameplay reads comes from a port. */
+int qp_inp(unsigned port);
+int qp_outp(unsigned port, int value);
+void qp_disable(void);
+void qp_enable(void);
+#define inp qp_inp
+#define outp qp_outp
+#define _disable qp_disable
+#define _enable qp_enable
+
+/* BIOS/KEY.C's keyboard interrupt handler, as a function fed one raw set-1 scancode byte at a time
+   (0xE0 / 0xE1 prefixes included) by our input layer */
+void key_handler_qp(unsigned char qp_sc);
+
+/* 2D/GR.C: the memory buffer that stands in for the screen of a w x h mode (qpplat.c) */
+unsigned char *qp_screen_buffer(int w, int h);
+
 #endif

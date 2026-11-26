@@ -38,6 +38,11 @@ static void log_int(const char *what, int intno, const union REGS *in)
 }
 int int386(int intno, union REGS *in, union REGS *out)
 {
+	if (intno == 0x21 && in && (in->x.eax & 0xff00) == 0x3000) {	/* DOS version: Win95's DOS is 7.0 */
+		if (out != in) memset(out, 0, sizeof(*out));
+		out->x.eax = 0x0007;	/* al = major 7, ah = minor 0 */
+		return 0;
+	}
 	log_int("int386", intno, in);
 	if (out && out != in) memset(out, 0, sizeof(*out));
 	if (out) out->x.cflag = 1;	/* carry set: "failed", the safe answer for a probe */
@@ -113,3 +118,7 @@ void div0_close(void) { }
 void div0_set_mode(int mode) { (void)mode; }
 int div0_set_handler(void *div_addr, void *handler_addr) { (void)div_addr; (void)handler_addr; return 1; }
 int div0_set_saturate(void *div_addr) { (void)div_addr; return 1; }
+
+/* SETUP.ASM's g3_init registers g3_close (a Watcom register routine) with atexit. g3_close only
+   frees the 3D lib's own state at exit, nothing the game reads; not registered here. */
+int qp_wc_atexit(void *fn) { (void)fn; return 0; }

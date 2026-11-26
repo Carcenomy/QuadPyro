@@ -27,11 +27,19 @@ from d1patches import PATCHES, REGEX, VOID_FUNCS  # noqa: E402
 
 DIRS = ['MISC', 'FIX', 'CFILE', '2D', 'BIOS', 'IFF', 'DIV', 'MEM', 'VECMAT', '3D', 'TEXMAP', 'MAIN']
 # replaced wholesale, not compiled: BIOS -> our Win32/DirectInput platform layer (same API);
-# 3D and TEXMAP -> the QuadPyro renderer (their headers stay, the game includes them)
-REPLACED = ['BIOS', '3D', 'TEXMAP']
+# TEXMAP -> the QuadPyro NV1 renderer (its headers stay, the game includes them). 3D is kept: its
+# asm is Parallax's, built by tools/d1math.py, and only its drawing calls go to the NV1
+REPLACED = ['BIOS', 'TEXMAP']
+# BIOS files kept anyway (hardware access patched out in d1patches): KEY.C, fed by our input layer
+BIOS_KEEP = ['key']
+
+
+def replaced(d, n):
+    return d in REPLACED and not (d == 'BIOS' and n in BIOS_KEEP)
 # asm in kept dirs that is handled: FIX, VECMAT by tools/d1math.py (original code, renamed, wrapped);
 # DIV0 by the stubs in src/d1/qpcompat.c (the game ran it in crash-on-fault mode)
-HANDLED_ASM = ['fix', 'vecmat', 'div0']
+HANDLED_ASM = ['fix', 'vecmat', 'div0', 'clipper', 'draw', 'globvars', 'horizon', 'instance', 'interp', 'matrix',
+               'points', 'rod', 'setup', 'linear', 'lbitblt', 'scalea']
 DEFS = ['/DNETWORK', '/DRELEASE', '/DNDEBUG']	# Parallax's MAIN makefile flags
 CFLAGS = ['/nologo', '/c', '/W3', '/Zp1', '/J', '/O2', '/FIqpcompat.h'] + DEFS
 COMPAT = os.path.join(ROOT, 'src', 'd1')
@@ -195,14 +203,14 @@ def compile_all(env):
         for n in objlist(SRC, d):
             c = [f for f in os.listdir(sd) if f.lower() == n + '.c']
             a = [f for f in os.listdir(sd) if f.lower() == n + '.asm']
-            if c and d in REPLACED:
+            if c and replaced(d, n):
                 results.append((d, n, 'replaced', None, ''))
             elif c:
                 cmd = [env['QP_CL']] + CFLAGS + ['/Fo' + os.path.join(od, n + '.obj'), c[0]]
                 p = subprocess.run(cmd, cwd=sd, env=env, capture_output=True, text=True, errors='replace')
                 results.append((d, n, 'c', p.returncode, p.stdout + p.stderr))
             elif a:
-                results.append((d, n, 'replaced' if d in REPLACED else 'handled' if n in HANDLED_ASM else 'asm', None, ''))
+                results.append((d, n, 'replaced' if replaced(d, n) else 'handled' if n in HANDLED_ASM else 'asm', None, ''))
             else:
                 results.append((d, n, 'missing', None, ''))
     return results
@@ -213,11 +221,24 @@ def build_ours(env):
     routines: tools/d1math.py, verified bit-exact by tools/mathtest.py) and our compat runtime"""
     import d1math
     gen = os.path.join(OBJ, 'OURS')
-    objs, wc, _ = d1math.build(SRC, gen, env, os.path.join(CODE, 'toolchains', 'jwasm', 'JWasm.exe'))
+    objs, wc, _ = d1math.build(SRC, gen, env, os.path.join(CODE, 'toolchains', 'jwasm', 'JWasm.exe'), ('math', '3d', '2d'))
     res = [('OURS', os.path.basename(o), 'asm-built', 0, '') for o in objs]
-    for c in [wc, os.path.join(COMPAT, 'd1inline.c'), os.path.join(COMPAT, 'qpcompat.c')]:
+    # the #pragma aux inline bodies in the compiled C files (tools/d1inl.py)
+    import d1inl
+    cfiles = []
+    for d in DIRS:
+        for n in objlist(SRC, d):
+            c = [f for f in os.listdir(os.path.join(SRC, d)) if f.lower() == n + '.c']
+            if c and not replaced(d, n):
+                cfiles.append(d + '/' + c[0])
+    text, names = d1inl.generate(SRC, cfiles)
+    wi = os.path.join(gen, 'd1inlw.c')
+    open(wi, 'w').write(text)
+    print('inline pragma bodies: ' + ' '.join(names))
+    for c in [wc, wi] + [os.path.join(COMPAT, f) for f in ['d1inline.c', 'qpcompat.c', 'qpplat.c', 'qptmap.c']]:
         n = os.path.splitext(os.path.basename(c))[0]
-        p = subprocess.run([env['QP_CL'], '/nologo', '/c', '/W3', '/O2', '/Fo' + os.path.join(gen, n + '.obj'), c],
+        p = subprocess.run([env['QP_CL'], '/nologo', '/c', '/W3', '/O2', '/Zp1', '/J', '/I' + os.path.join(SRC, 'LIB'),
+                            '/Fo' + os.path.join(gen, n + '.obj'), c],
                            cwd=gen, env=env, capture_output=True, text=True, errors='replace')
         res.append(('OURS', n, 'c', p.returncode, p.stdout + p.stderr))
     return res
