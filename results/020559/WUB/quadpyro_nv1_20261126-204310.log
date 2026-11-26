@@ -1,0 +1,11 @@
+quadpyro native host=WUB device=NV1 double-buffered dt=0.0333 cockpit=full build=Nov 26 2026 02:04:44
+opts: density 0.500 depth_ratio 1.50 grow 0.50 flat_px 0.40 curves 1 (20 deg) cull_terrain 1 sky_clear 1 dynlight 0
+rdtsc 200.4 MHz; textures held 2621 KB
+state        frames    fps  period_ms  max_ms  submit_ms  wait_ms  other_ms  bake_ms  qtex  btex   texels    fill_px  model_ms
+flythrough       56  14.92      67.01  1095.5      18.69     8.89     39.42     1.23    62    44    85161     456350     16.92
+lookback         66  11.82      84.57   275.0      21.21     7.50     55.86     9.61    94   172    96109     454618     19.45
+outside          60   7.01     142.72   275.0      25.94     8.97    107.81    29.86    92   448    78174     981064     26.70
+stopped          91  12.11      82.56   120.3      15.16     6.15     61.25     5.62    78   276    42602     922157     20.73
+panning         109  11.92      83.87   150.6      13.85     5.80     64.22    12.75   119   201    38615     590113     16.09
+chasing         298  25.14      39.78    77.9       4.02     6.44     29.31     1.09     2   118     2666     223864      4.56
+total           680 frames in 46.41 s (sequence 22.67 s of game time)
