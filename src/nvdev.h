@@ -33,12 +33,14 @@ typedef struct {
 	int ixpitch, sx;
 	const u16 *pal;
 	int la, lb, lc, ld, cut;
+	int copy;	/* p points at a buffer the caller reuses: copied if the draw is deferred */
 } nvtexref;
 
 typedef struct {
 	/* per frame, raw counts */
 	int qpatches, bpatches, apatches;	/* QTex, BTex, cutout (either shape) */
 	int rects, tris, clips;
+	int queued;		/* draw calls recorded while the previous flip was pending, then replayed */
 	int oor;			/* patches refused: a point outside +-2040 px (the NV1 wraps them into shards) */
 	double texels;			/* streamed */
 	double fillpx;			/* on-screen bounding area of everything drawn, clipped (fill tracks bounding extent) */
@@ -62,6 +64,9 @@ void nvd_tri(const float p[3][2], unsigned rgb555);
 /* npts 9 (QTex) or 4 (BTex); alpha 1 = cutout. Points in screen pixels. */
 void nvd_patch(const nvtexref *t, const float (*pts)[2], int npts, int alpha);
 void nvd_flip(void);
+/* deferred submission: 0 off, 1 record while the previous flip is pending (default), 2 sim: record
+   every frame and replay it at the flip (a check that replay draws the same) */
+void nvd_set_queue(int mode);
 double nvd_wait_ms(void);	/* NV1: time the last frame spent waiting for the card (flip/queue) */
 /* SIM only: the current frame (RGB555), and a BMP of it */
 const u16 *nvd_sim_frame(void);

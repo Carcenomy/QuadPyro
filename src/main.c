@@ -25,6 +25,7 @@
 #include "segs.h"
 #include "present.h"
 #include "nmain.h"
+#include "nvdev.h"
 
 #ifndef INVALID_FILE_ATTRIBUTES
 #define INVALID_FILE_ATTRIBUTES ((DWORD)-1)	/* not in the VC6 headers */
@@ -302,6 +303,8 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "-nocurves")) no.curves = 0;
 		else if (!strcmp(argv[i], "-noskyclear")) no.sky_clear = 0;
 		else if (!strcmp(argv[i], "-nostreamlight")) no.streamlight = 0;
+		else if (!strcmp(argv[i], "-noqueue")) nvd_set_queue(0);
+		else if (!strcmp(argv[i], "-simqueue")) nvd_set_queue(2);
 		else if (!strcmp(argv[i], "-hog") && i + 1 < argc) hog = argv[++i];
 		else if (!strcmp(argv[i], "-pig") && i + 1 < argc) pig = argv[++i];
 		else if (!strcmp(argv[i], "-level") && i + 1 < argc) level = atoi(argv[++i]);

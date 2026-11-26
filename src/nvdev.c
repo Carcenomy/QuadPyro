@@ -18,7 +18,8 @@
 
 nvd_stats Nvd;
 static int scr_w, scr_h, use_hw;
-static int clip_x0, clip_y0, clip_x1, clip_y1;	/* current clip, exclusive */
+static int clip_x0, clip_y0, clip_x1, clip_y1;	/* current clip, exclusive (as recorded) */
+static int dclip_x0, dclip_y0, dclip_x1, dclip_y1;	/* the clip the simulator draws with (as replayed) */
 static double wait_ms;
 
 #if defined(_MSC_VER) && defined(_M_IX86)
@@ -83,10 +84,10 @@ static void sim_tri(const double *x, const double *y, const double *u, const dou
 		if (y[k] < miny) miny = (int)floor(y[k]);
 		if (y[k] > maxy) maxy = (int)ceil(y[k]);
 	}
-	if (minx < clip_x0) minx = clip_x0;
-	if (miny < clip_y0) miny = clip_y0;
-	if (maxx > clip_x1 - 1) maxx = clip_x1 - 1;
-	if (maxy > clip_y1 - 1) maxy = clip_y1 - 1;
+	if (minx < dclip_x0) minx = dclip_x0;
+	if (miny < dclip_y0) miny = dclip_y0;
+	if (maxx > dclip_x1 - 1) maxx = dclip_x1 - 1;
+	if (maxy > dclip_y1 - 1) maxy = dclip_y1 - 1;
 	for (py = miny; py <= maxy; py++)
 		for (px = minx; px <= maxx; px++) {
 			double cx = px + 0.5, cy = py + 0.5, w0, w1, w2;
@@ -407,6 +408,7 @@ int nvd_init(void *hwnd, int w, int h, int hw, int single)
 {
 	scr_w = w; scr_h = h;
 	clip_x0 = 0; clip_y0 = 0; clip_x1 = w; clip_y1 = h;
+	dclip_x0 = 0; dclip_y0 = 0; dclip_x1 = w; dclip_y1 = h;
 	use_hw = 0;
 	if (hw) {
 #ifdef QP_NV1
@@ -431,41 +433,22 @@ void nvd_shutdown(void)
 #endif
 }
 
-void nvd_begin_frame(void)
+/* ---- drawing (immediate) ---- */
+static void draw_clip(int x0, int y0, int x1, int y1)
 {
-	memset(&Nvd, 0, sizeof(Nvd));
-	wait_ms = 0;
-}
-
-void nvd_clip(int x0, int y0, int x1, int y1)
-{
-	if (x0 < 0) x0 = 0;
-	if (y0 < 0) y0 = 0;
-	if (x1 > scr_w) x1 = scr_w;
-	if (y1 > scr_h) y1 = scr_h;
-	if (x1 <= x0 || y1 <= y0) { x0 = y0 = 0; x1 = y1 = 1; }	/* nothing visible: a 1-px box */
-	clip_x0 = x0; clip_y0 = y0; clip_x1 = x1; clip_y1 = y1;
+	dclip_x0 = x0; dclip_y0 = y0; dclip_x1 = x1; dclip_y1 = y1;
 #ifdef QP_NV1
-	if (use_hw) hw_clip_set(x0, y0, x1 - x0, y1 - y0);
+	if (use_hw) { double c0 = nvd_rdtsc(); hw_clip_set(x0, y0, x1 - x0, y1 - y0); Nvd.submit_cyc += nvd_rdtsc() - c0; }
 #endif
 }
-void nvd_noclip(void) { nvd_clip(0, 0, scr_w, scr_h); }
 
-void nvd_rect(int x0, int y0, int x1, int y1, unsigned rgb555)
+static void draw_rect(int x0, int y0, int x1, int y1, unsigned rgb555)	/* already clipped */
 {
-	if (x0 < clip_x0) x0 = clip_x0;
-	if (y0 < clip_y0) y0 = clip_y0;
-	if (x1 > clip_x1) x1 = clip_x1;
-	if (y1 > clip_y1) y1 = clip_y1;
-	if (x1 <= x0 || y1 <= y0) return;
-	Nvd.rects++;
-	Nvd.fillpx += (double)(x1 - x0) * (y1 - y0);
+	double c0 = nvd_rdtsc();
 #ifdef QP_NV1
 	if (use_hw) {
 		NvuRect16 r;
-		double c0;
 		r.x = (S016)x0; r.y = (S016)y0; r.w = (U016)(x1 - x0); r.h = (U016)(y1 - y0);
-		c0 = nvd_rdtsc();
 		wait_switch();
 		NVLIB_DrawRectangle((U032)rgb555, &r);
 		Nvd.submit_cyc += nvd_rdtsc() - c0;
@@ -474,21 +457,18 @@ void nvd_rect(int x0, int y0, int x1, int y1, unsigned rgb555)
 #endif
 	{
 		int y, x;
-		double c0s = nvd_rdtsc();
 		for (y = y0; y < y1; y++)
 			for (x = x0; x < x1; x++) sim[y * scr_w + x] = (u16)rgb555;
-		Nvd.submit_cyc += nvd_rdtsc() - c0s;
 	}
+	Nvd.submit_cyc += nvd_rdtsc() - c0;
 }
 
-void nvd_tri(const float p[3][2], unsigned rgb555)
+static void draw_tri(const float p[3][2], unsigned rgb555)
 {
-	Nvd.tris++;
-	bbox_fill(p, 3);
+	double c0 = nvd_rdtsc();
 #ifdef QP_NV1
 	if (use_hw) {
 		Nvu1Pt16 q[3];
-		double c0;
 		int i;
 		for (i = 0; i < 3; i++) {
 			int x = (int)floor(p[i][0] + 0.5f), y = (int)floor(p[i][1] + 0.5f);
@@ -496,7 +476,6 @@ void nvd_tri(const float p[3][2], unsigned rgb555)
 			if (y < -16000) y = -16000; if (y > 16000) y = 16000;
 			q[i].x = (S016)x; q[i].y = (S016)y;
 		}
-		c0 = nvd_rdtsc();
 		wait_switch();
 		NVLIB_DrawTriangle((U032)rgb555, q);
 		Nvd.submit_cyc += nvd_rdtsc() - c0;
@@ -506,16 +485,133 @@ void nvd_tri(const float p[3][2], unsigned rgb555)
 	{
 		double x[3], y[3], u[3] = { 0, 0, 0 }, v[3] = { 0, 0, 0 };
 		int i;
-		double c0s;
 		for (i = 0; i < 3; i++) { x[i] = p[i][0]; y[i] = p[i][1]; }
-		c0s = nvd_rdtsc();
 		sim_tri(x, y, u, v, NULL, 0, (int)(rgb555 & 0x7fff) | 0x10000);
-		Nvd.submit_cyc += nvd_rdtsc() - c0s;
 	}
+	Nvd.submit_cyc += nvd_rdtsc() - c0;
+}
+
+static void draw_patch(const nvtexref *t, const float (*pts)[2], int npts, int alpha)
+{
+	double c0 = nvd_rdtsc();
+#ifdef QP_NV1
+	if (use_hw) { hw_patch(t, pts, npts, alpha); Nvd.submit_cyc += nvd_rdtsc() - c0; return; }
+#endif
+	{	/* the sim's drawing counts as time in draw calls too, so the CPU split matches the NV1 run's */
+		nvtexref e;
+		if (t->ix) { e = *t; expand_lit(t, litbuf); e.p = litbuf; e.pitch = t->w; e.ix = NULL; t = &e; }
+		sim_patch(t, pts, npts, alpha);
+	}
+	Nvd.submit_cyc += nvd_rdtsc() - c0;
+}
+
+/* ---- deferred submission ----
+   After a flip the back buffer stays on screen until the next vertical blank, and drawing into it
+   has to wait. Instead of idling, draw calls are recorded while the flip is pending and replayed
+   the moment it completes (polled on every call). From then on the frame draws immediately, so the
+   card's fill keeps overlapping the CPU work between draws. Texels a caller reuses (copy = 1) are
+   copied into the queue. The simulator has no pending flip: with mode 2 it records the whole frame
+   and replays it at the flip (a check that replay draws exactly the same). */
+enum { Q_CLIP, Q_RECT, Q_TRI, Q_PATCH };
+typedef struct {
+	int op, npts, alpha, a, b, c, d;
+	unsigned rgb;
+	float pts[9][2];
+	nvtexref t;
+} qcmd;
+#define QMAX 8192
+#define QTEXMAX (512 * 1024)
+static qcmd *qbuf;
+static u16 *qtex;
+static int qn, qtexn, queuing, queue_mode = 1;
+static int sim_flip_pending;
+
+void nvd_set_queue(int mode) { queue_mode = mode; }
+
+static int flip_pending(void)
+{
+#ifdef QP_NV1
+	if (use_hw) return BufferSwitched.status == NV_STATUS_IN_PROGRESS;
+#endif
+	return sim_flip_pending;
+}
+
+static void flush_queue(void)
+{
+	int i;
+	queuing = 0;
+	for (i = 0; i < qn; i++) {
+		qcmd *c = &qbuf[i];
+		switch (c->op) {
+		case Q_CLIP: draw_clip(c->a, c->b, c->c, c->d); break;
+		case Q_RECT: draw_rect(c->a, c->b, c->c, c->d, c->rgb); break;
+		case Q_TRI: draw_tri((const float (*)[2])c->pts, c->rgb); break;
+		case Q_PATCH: draw_patch(&c->t, (const float (*)[2])c->pts, c->npts, c->alpha); break;
+		}
+	}
+	Nvd.queued += qn;
+	qn = qtexn = 0;
+}
+
+/* a slot to record into, or NULL: draw now (queue off, flip done, or queue full) */
+static qcmd *queue_slot(void)
+{
+	if (!queuing) return NULL;
+	if (queue_mode == 1 && !flip_pending()) { flush_queue(); return NULL; }
+	if (qn >= QMAX) { flush_queue(); return NULL; }
+	return &qbuf[qn++];
+}
+
+void nvd_begin_frame(void)
+{
+	memset(&Nvd, 0, sizeof(Nvd));
+	wait_ms = 0;
+	if (!qbuf) { qbuf = (qcmd *)qp_alloc(QMAX * sizeof(qcmd)); qtex = (u16 *)qp_alloc(QTEXMAX * sizeof(u16)); }
+	qn = qtexn = 0;
+	if (!use_hw && queue_mode == 2) sim_flip_pending = 1;
+	queuing = queue_mode && flip_pending();
+}
+
+void nvd_clip(int x0, int y0, int x1, int y1)
+{
+	qcmd *c;
+	if (x0 < 0) x0 = 0;
+	if (y0 < 0) y0 = 0;
+	if (x1 > scr_w) x1 = scr_w;
+	if (y1 > scr_h) y1 = scr_h;
+	if (x1 <= x0 || y1 <= y0) { x0 = y0 = 0; x1 = y1 = 1; }	/* nothing visible: a 1-px box */
+	clip_x0 = x0; clip_y0 = y0; clip_x1 = x1; clip_y1 = y1;
+	if ((c = queue_slot()) != NULL) { c->op = Q_CLIP; c->a = x0; c->b = y0; c->c = x1; c->d = y1; return; }
+	draw_clip(x0, y0, x1, y1);
+}
+void nvd_noclip(void) { nvd_clip(0, 0, scr_w, scr_h); }
+
+void nvd_rect(int x0, int y0, int x1, int y1, unsigned rgb555)
+{
+	qcmd *c;
+	if (x0 < clip_x0) x0 = clip_x0;
+	if (y0 < clip_y0) y0 = clip_y0;
+	if (x1 > clip_x1) x1 = clip_x1;
+	if (y1 > clip_y1) y1 = clip_y1;
+	if (x1 <= x0 || y1 <= y0) return;
+	Nvd.rects++;
+	Nvd.fillpx += (double)(x1 - x0) * (y1 - y0);
+	if ((c = queue_slot()) != NULL) { c->op = Q_RECT; c->a = x0; c->b = y0; c->c = x1; c->d = y1; c->rgb = rgb555; return; }
+	draw_rect(x0, y0, x1, y1, rgb555);
+}
+
+void nvd_tri(const float p[3][2], unsigned rgb555)
+{
+	qcmd *c;
+	Nvd.tris++;
+	bbox_fill(p, 3);
+	if ((c = queue_slot()) != NULL) { c->op = Q_TRI; memcpy(c->pts, p, 3 * 2 * sizeof(float)); c->rgb = rgb555; return; }
+	draw_tri(p, rgb555);
 }
 
 void nvd_patch(const nvtexref *t, const float (*pts)[2], int npts, int alpha)
 {
+	qcmd *c;
 	int k;
 	for (k = 0; k < npts; k++)	/* the S12.4 range: the rasteriser's coordinates are 12-bit, larger ones wrap */
 		if (pts[k][0] < -2040.0f || pts[k][0] > 2040.0f || pts[k][1] < -2040.0f || pts[k][1] > 2040.0f) { Nvd.oor++; return; }
@@ -523,21 +619,25 @@ void nvd_patch(const nvtexref *t, const float (*pts)[2], int npts, int alpha)
 	if (alpha) Nvd.apatches++;
 	Nvd.texels += (double)t->w * t->h;
 	bbox_fill(pts, npts);
-#ifdef QP_NV1
-	if (use_hw) { double c0 = nvd_rdtsc(); hw_patch(t, pts, npts, alpha); Nvd.submit_cyc += nvd_rdtsc() - c0; return; }
-#endif
-
-	{	/* the sim's drawing counts as time in draw calls too, so the CPU split matches the NV1 run's */
-		nvtexref e;
-		double c0s = nvd_rdtsc();
-		if (t->ix) { e = *t; expand_lit(t, litbuf); e.p = litbuf; e.pitch = t->w; e.ix = NULL; t = &e; }
-		sim_patch(t, pts, npts, alpha);
-		Nvd.submit_cyc += nvd_rdtsc() - c0s;
+	if ((c = queue_slot()) != NULL) {
+		c->op = Q_PATCH; c->npts = npts; c->alpha = alpha; c->t = *t;
+		memcpy(c->pts, pts, npts * 2 * sizeof(float));
+		if (t->copy) {	/* the caller reuses this buffer: keep a copy */
+			int y;
+			if (qtexn + t->w * t->h > QTEXMAX) { qn--; flush_queue(); draw_patch(t, pts, npts, alpha); return; }
+			for (y = 0; y < t->h; y++) memcpy(qtex + qtexn + y * t->w, t->p + y * t->pitch, t->w * sizeof(u16));
+			c->t.p = qtex + qtexn; c->t.pitch = t->w; c->t.copy = 0;
+			qtexn += t->w * t->h;
+		}
+		return;
 	}
+	draw_patch(t, pts, npts, alpha);
 }
 
 void nvd_flip(void)
 {
+	if (queuing) flush_queue();	/* recorded before the last flip completed: send it now */
+	sim_flip_pending = 0;
 #ifdef QP_NV1
 	if (use_hw) {
 		wait_switch();

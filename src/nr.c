@@ -315,7 +315,7 @@ static void emit(const vec3 *g, ntex *tx, double s0, double s1, double t0, doubl
 					tiny[y * TW + x] = base[sy * tx->w + sx];
 				}
 			}
-			ref.p = tiny; ref.pitch = TW; ref.w = TW; ref.h = TH;
+			ref.p = tiny; ref.pitch = TW; ref.w = TW; ref.h = TH; ref.copy = 1;
 		} else {
 			li = pick_level(ns, ls * O->density, tx->lw - 2);
 			lj = pick_level(nt, lt * O->density, tx->lh - 2);

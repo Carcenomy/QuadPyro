@@ -139,6 +139,142 @@ int draw_polygon_model(sw_view *vw, int modelnum, vec3 pos, const mat3 *orient, 
 	return draw_polygon_model_ex(vw, modelnum, pos, orient, light, NULL);
 }
 
+/* ---- compiled models ----
+   The bytecode decoded once into native data (doubles, index arrays, texture pointers), keeping
+   its tree: a list per bytecode run, SORTNORM / SUBCALL pointing at child lists. Walked with exactly
+   the rules of walk() above (which stays as the reference): same order, same facing tests, same face
+   light, same keys. */
+enum { C_END, C_DEFP, C_FLAT, C_TMAP, C_SORT, C_SUB };
+typedef struct cop {
+	int op, n, start, colour, key;
+	vec3 pnt, norm;			/* FLAT / TMAP / SORTNORM: plane point and normal; SUBCALL: offset in pnt */
+	vec3 *pts;			/* DEFPOINTS */
+	unsigned short *idx;		/* FLAT / TMAP: point indices */
+	double *uv;			/* TMAP: u, v per vertex */
+	const qbitmap *bm;		/* TMAP */
+	struct cop *a, *b;		/* SORTNORM: front, back; SUBCALL: child in a */
+} cop;
+static cop *compiled[MAX_POLYGON_MODELS];
+
+static cop *compile_list(const qpolymodel *pm, const ubyte *d, int o, int depth)
+{
+	cop *list = NULL;
+	int n = 0, cap = 0;
+	for (;;) {
+		int op, cnt;
+		cop *c;
+		if (n == cap) { cap = cap ? cap * 2 : 8; list = (cop *)realloc(list, cap * sizeof(cop)); }
+		c = &list[n];
+		memset(c, 0, sizeof(*c));
+		if (depth > 32) { c->op = C_END; return list; }
+		op = rd16(d + o); cnt = rd16(d + o + 2);
+		switch (op) {
+		case 0: c->op = C_END; return list;
+		case 1: case 7: {
+			int i, base = op == 1 ? o + 4 : o + 8;
+			c->op = C_DEFP; c->n = cnt; c->start = op == 1 ? 0 : rd16(d + o + 4);
+			c->pts = (vec3 *)qp_alloc(cnt * sizeof(vec3));
+			for (i = 0; i < cnt; i++) c->pts[i] = rdv(d + base + i * 12);
+			o = base + cnt * 12;
+			break;
+		}
+		case 2: case 3: {
+			int i;
+			c->op = op == 2 ? C_FLAT : C_TMAP; c->n = cnt < 32 ? cnt : 32;
+			c->pnt = rdv(d + o + 4); c->norm = rdv(d + o + 16);
+			c->idx = (unsigned short *)qp_alloc(c->n * sizeof(unsigned short));
+			for (i = 0; i < c->n; i++) c->idx[i] = (unsigned short)rd16(d + o + 30 + i * 2);
+			if (op == 2) {
+				c->colour = rd16(d + o + 28);
+				o += 30 + ((cnt & ~1) + 1) * 2;
+			} else {
+				const ubyte *uvl = d + o + 30 + ((cnt & ~1) + 1) * 2;
+				c->uv = (double *)qp_alloc(c->n * 2 * sizeof(double));
+				for (i = 0; i < c->n; i++) { c->uv[i * 2] = FIX2D(rd32(uvl + i * 12)); c->uv[i * 2 + 1] = FIX2D(rd32(uvl + i * 12 + 4)); }
+				c->bm = model_texture(pm, rd16(d + o + 28));
+				c->key = o;
+				o += 30 + ((cnt & ~1) + 1) * 2 + cnt * 12;
+			}
+			break;
+		}
+		case 4:
+			c->op = C_SORT; c->norm = rdv(d + o + 4); c->pnt = rdv(d + o + 16);
+			c->a = compile_list(pm, d, o + rd16(d + o + 28), depth + 1);
+			c->b = compile_list(pm, d, o + rd16(d + o + 30), depth + 1);
+			o += 32;
+			break;
+		case 5: n--; o += 36; break;	/* RODBM: not used by the exit or ship models */
+		case 6:
+			c->op = C_SUB; c->pnt = rdv(d + o + 4);
+			c->a = compile_list(pm, d, o + rd16(d + o + 16), depth + 1);
+			o += 20;
+			break;
+		case 8: n--; o += 4; break;	/* GLOW */
+		default:
+			qp_log("model: bad opcode %d at %d\n", op, o);
+			c->op = C_END; return list;
+		}
+		n++;
+	}
+}
+
+static void walk_compiled(mctx *c, const cop *k, vec3 off, int depth)
+{
+	if (depth > 32) return;
+	for (;; k++) {
+		switch (k->op) {
+		case C_END: return;
+		case C_DEFP: {
+			int i;
+			for (i = 0; i < k->n && k->start + i < MAX_POINTS; i++) {
+				vec3 m = vadd(k->pts[i], off);
+				pts_model[k->start + i] = m;
+				pts_view[k->start + i] = v3(vdot(c->mr, m) + c->mt.x, vdot(c->mu, m) + c->mt.y, vdot(c->mf, m) + c->mt.z);
+			}
+			break;
+		}
+		case C_FLAT:
+			if (facing(c, k->pnt, k->norm, off)) {
+				vec3 p[32];
+				int i;
+				for (i = 0; i < k->n; i++) p[i] = pts_view[k->idx[i]];
+				if (c->em) c->em->flat(c->em->ctx, p, k->n, k->colour);
+				else sw_flat_view(c->vw, p, k->n, k->colour);
+				c->faces++;
+			}
+			break;
+		case C_TMAP:
+			if ((c->em && c->em->all) || facing(c, k->pnt, k->norm, off)) {
+				sw_vert v[32];
+				double l = -vdot(c->fwd_m, k->norm);
+				int i;
+				l = (0.25 + l * 0.75) * c->light;
+				for (i = 0; i < k->n; i++) {
+					v[i].p = pts_view[k->idx[i]];
+					v[i].u = k->uv[i * 2]; v[i].v = k->uv[i * 2 + 1];
+					v[i].l = l;
+				}
+				if (c->em) c->em->tmap(c->em->ctx, v, k->n, k->bm, (c->modelnum << 20) ^ k->key);
+				else sw_tmap_view(c->vw, v, k->n, k->bm, 1);
+				c->faces++;
+			}
+			break;
+		case C_SORT:
+			if (facing(c, k->pnt, k->norm, off)) {
+				walk_compiled(c, k->b, off, depth + 1);
+				walk_compiled(c, k->a, off, depth + 1);
+			} else {
+				walk_compiled(c, k->a, off, depth + 1);
+				walk_compiled(c, k->b, off, depth + 1);
+			}
+			break;
+		case C_SUB:
+			walk_compiled(c, k->a, vadd(off, k->pnt), depth + 1);
+			break;
+		}
+	}
+}
+
 int draw_polygon_model_ex(sw_view *vw, int modelnum, vec3 pos, const mat3 *orient, double light, const model_emitter *em)
 {
 	mctx c;
@@ -153,6 +289,8 @@ int draw_polygon_model_ex(sw_view *vw, int modelnum, vec3 pos, const mat3 *orien
 	/* view = R_view (pos + O^T m - eye): rows R_view's axes taken into model space */
 	c.mr = vrotate(vw->orient.rvec, orient); c.mu = vrotate(vw->orient.uvec, orient); c.mf = vrotate(vw->orient.fvec, orient);
 	c.mt = sw_to_view(vw, pos);
-	walk(&c, pm->data, 0, v3(0, 0, 0), 0);
+	if (getenv("QP_MODEL_BYTECODE")) { walk(&c, pm->data, 0, v3(0, 0, 0), 0); return c.faces; }	/* reference path */
+	if (!compiled[modelnum]) compiled[modelnum] = compile_list(pm, pm->data, 0, 0);	/* after init_flat_colours */
+	walk_compiled(&c, compiled[modelnum], v3(0, 0, 0), 0);
 	return c.faces;
 }

@@ -47,9 +47,9 @@ int native_play(qscene *sc, const qendseq_opts *eo, const nr_opts *o, const char
 	for (;;) {
 		int more, st = endseq_state();
 		nr_frame(sc, eo, o);
-		if (log) fprintf(log, "%05d t=%.2f %-10s q %3d b %3d a %3d texels %6.0f fill %6.0f rects %3d tris %3d | sides %3d terr %3d model %3d spr %2d splits %3d culled %3d bakes %2d (%.1f ms) forced %d dropped %d oor %d | model %.1f ms\n",
+		if (log) fprintf(log, "%05d t=%.2f %-10s q %3d b %3d a %3d texels %6.0f fill %6.0f rects %3d tris %3d | sides %3d terr %3d model %3d spr %2d splits %3d culled %3d bakes %2d (%.1f ms) forced %d dropped %d oor %d queued %d | model %.1f ms\n",
 			frame, endseq_time(), endseq_state_name(), Nvd.qpatches, Nvd.bpatches, Nvd.apatches, Nvd.texels, Nvd.fillpx, Nvd.rects, Nvd.tris,
-			Nrs.sides, Nrs.terrain_patches, Nrs.model_pieces, Nrs.sprites, Nrs.splits, Nrs.culled, Nrs.bakes, Nrs.bake_ms, Nrs.forced, Nrs.dropped, Nvd.oor, model_ms());
+			Nrs.sides, Nrs.terrain_patches, Nrs.model_pieces, Nrs.sprites, Nrs.splits, Nrs.culled, Nrs.bakes, Nrs.bake_ms, Nrs.forced, Nrs.dropped, Nvd.oor, Nvd.queued, model_ms());
 		if (frame % every == 0 || st != last) {
 			sprintf(path, "%s\\nv_%05d.bmp", dir, frame);
 			nvd_write_bmp(path);
