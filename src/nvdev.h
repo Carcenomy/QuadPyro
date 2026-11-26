@@ -26,6 +26,13 @@ typedef struct {
 	const u16 *p;	/* first texel of the region */
 	int pitch;	/* texels per row of the image the region is in */
 	int w, h;	/* powers of two, 4..256 */
+	/* Indexed + lit form (ix != NULL; p unused): texel (x, y) is palette index ix[y * ixpitch + x * sx],
+	   coloured pal[((l >> 16) << 8) + index] with light l = la + lb x + lc y + ld x y (16.16 fade rows),
+	   computed while streaming (the CPU waits on each FIFO write anyway). cut: index 255 = transparent. */
+	const unsigned char *ix;
+	int ixpitch, sx;
+	const u16 *pal;
+	int la, lb, lc, ld, cut;
 } nvtexref;
 
 typedef struct {

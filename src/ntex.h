@@ -18,6 +18,11 @@ typedef struct {
 	/* optional: makes level (i, j) itself (owner-lit textures); else levels are box-filtered from [0][0] */
 	const u16 *(*level)(void *user, int i, int j);
 	void *user;
+	/* optional: palette-index image (base size, row pitch idx_w) and corner light keys (quarter fade
+	   rows; TL, TR, BR, BL) for lighting while streaming; nolight = full bright */
+	const unsigned char *idx;
+	int idx_w, nolight;
+	const int *lkey;
 } ntex;
 
 extern u16 Fade555[32][256];	/* palette index at light row (0 dark .. 31 full) -> RGB555 */

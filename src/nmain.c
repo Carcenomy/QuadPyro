@@ -28,8 +28,8 @@ static double model_ms(void)
 
 static void opts_line(FILE *f, const nr_opts *o)
 {
-	fprintf(f, "opts: density %.3f depth_ratio %.2f grow %.2f flat_px %.2f curves %d (%.0f deg) cull_terrain %d sky_clear %d dynlight %d\n",
-		o->density, o->depth_ratio, o->grow, o->flat_px, o->curves, o->curve_deg, o->cull_terrain, o->sky_clear, o->dynlight);
+	fprintf(f, "opts: density %.3f depth_ratio %.2f grow %.2f flat_px %.2f curves %d (%.0f deg) cull_terrain %d sky_clear %d dynlight %d streamlight %d\n",
+		o->density, o->depth_ratio, o->grow, o->flat_px, o->curves, o->curve_deg, o->cull_terrain, o->sky_clear, o->dynlight, o->streamlight);
 }
 
 int native_play(qscene *sc, const qendseq_opts *eo, const nr_opts *o, const char *dir, int every, double dt)

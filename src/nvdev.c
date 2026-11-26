@@ -52,6 +52,22 @@ static void bbox_fill(const float (*p)[2], int n)
 	if (x1 > x0 && y1 > y0) Nvd.fillpx += (double)(x1 - x0) * (y1 - y0);
 }
 
+/* the indexed + lit form expanded to RGB555 (the simulator draws from this; same arithmetic as the
+   NV1's streaming loop) */
+static u16 litbuf[256 * 256];
+static void expand_lit(const nvtexref *t, u16 *d)
+{
+	int x, y;
+	for (y = 0; y < t->h; y++) {
+		const unsigned char *r = t->ix + y * t->ixpitch;
+		int l = t->la + t->lc * y, st = t->lb + t->ld * y;
+		for (x = 0; x < t->w; x++, r += t->sx, l += st) {
+			int i = *r;
+			*d++ = (u16)(t->cut ? (i == 255 ? 0 : (t->pal[((l >> 16) << 8) + i] | 0x8000)) : t->pal[((l >> 16) << 8) + i]);
+		}
+	}
+}
+
 /* =============================== SIM ================================ */
 static u16 *sim;
 
@@ -212,8 +228,45 @@ static void wait_switch(void)
 }
 
 /* texels: h rows of w texels (w even), two per DWORD, into the class's Color[0..31] window */
+/* Light while streaming: each DWORD (two texels) is looked up just before it is written, so the
+   lookups run while the previous write drains over PCI. Bursts as in nv_texels. */
+static void nv_texels_lit(volatile NvSubchannel *subch, volatile V032 *color, const nvtexref *t)
+{
+	int avail = 0, y, sx = t->sx;
+	const u16 *pal = t->pal;
+	for (y = 0; y < t->h; y++) {
+		const unsigned char *r = t->ix + y * t->ixpitch;
+		int l = t->la + t->lc * y, st = t->lb + t->ld * y;
+		int n = t->w >> 1;
+		while (n > 0) {
+			int k, i;
+			if (avail < 4) { do avail = nv_free(subch); while (avail < 4); }
+			k = avail >> 2;
+			if (k > n) k = n;
+			if (k > 27) k = 27;
+			if (t->cut)
+				for (i = 0; i < k; i++) {
+					int a = r[0], b = r[sx];
+					U032 c0 = a == 255 ? 0 : (U032)(pal[((l >> 16) << 8) + a] | 0x8000);
+					U032 c1 = b == 255 ? 0 : (U032)(pal[(((l + st) >> 16) << 8) + b] | 0x8000);
+					color[i] = c0 | (c1 << 16);
+					r += sx << 1; l += st << 1;
+				}
+			else
+				for (i = 0; i < k; i++) {
+					U032 c0 = pal[((l >> 16) << 8) + r[0]], c1 = pal[(((l + st) >> 16) << 8) + r[sx]];
+					color[i] = c0 | (c1 << 16);
+					r += sx << 1; l += st << 1;
+				}
+			n -= k; avail -= k * 4;
+		}
+	}
+}
+
 static void nv_texels(volatile NvSubchannel *subch, volatile V032 *color, const nvtexref *t)
 {
+	if (t->ix) { nv_texels_lit(subch, color, t); return; }
+	{
 	int avail = 0, y;
 	int rowdw = t->w >> 1;
 	for (y = 0; y < t->h; y++) {
@@ -228,6 +281,7 @@ static void nv_texels(volatile NvSubchannel *subch, volatile V032 *color, const 
 			for (i = 0; i < k; i++) color[i] = p[i];
 			p += k; n -= k; avail -= k * 4;
 		}
+	}
 	}
 }
 
@@ -474,7 +528,9 @@ void nvd_patch(const nvtexref *t, const float (*pts)[2], int npts, int alpha)
 #endif
 
 	{	/* the sim's drawing counts as time in draw calls too, so the CPU split matches the NV1 run's */
+		nvtexref e;
 		double c0s = nvd_rdtsc();
+		if (t->ix) { e = *t; expand_lit(t, litbuf); e.p = litbuf; e.pitch = t->w; e.ix = NULL; t = &e; }
 		sim_patch(t, pts, npts, alpha);
 		Nvd.submit_cyc += nvd_rdtsc() - c0s;
 	}

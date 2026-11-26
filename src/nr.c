@@ -79,6 +79,7 @@ void nr_defaults(nr_opts *o)
 	o->cull_terrain = 1;
 	o->sky_clear = 1;
 	o->dynlight = 1;
+	o->streamlight = 1;
 }
 
 /* ======================= quadratic patches ======================= */
@@ -156,6 +157,38 @@ static void grow_points(float (*p)[2], int n, double g)
 		dx = p[k][0] - c[0]; dy = p[k][1] - c[1]; l = sqrt(dx * dx + dy * dy);
 		if (l > 1e-3) { p[k][0] += (float)(dx / l * g); p[k][1] += (float)(dy / l * g); }
 	}
+}
+
+/* fade rows padded one each side (bilinear light rounding never indexes outside the table) */
+static u16 FadePad[34][256];
+
+/* Region [s0,s1] x [t0,t1] of tx at reduction (li, lj), as a texture reference: lit while streaming
+   (palette indices + light plane) when the texture carries an index image, else stored texels. */
+static void tex_ref(ntex *tx, double s0, double s1, double t0, double t1, int li, int lj, nvtexref *ref)
+{
+	int ns = (int)((s1 - s0) * tx->w + 0.5), nt = (int)((t1 - t0) * tx->h + 0.5);
+	memset(ref, 0, sizeof(*ref));
+	ref->w = ns >> li; ref->h = nt >> lj;
+	if (O->streamlight && tx->idx) {
+		int sxs = 1 << li, sys = 1 << lj, x0 = (int)(s0 * tx->w + 0.5), y0 = (int)(t0 * tx->h + 0.5);
+		ref->ix = tx->idx + (y0 + (sys >> 1)) * tx->idx_w + x0 + (sxs >> 1);
+		ref->ixpitch = tx->idx_w * sys; ref->sx = sxs;
+		ref->cut = tx->alpha;
+		if (tx->nolight) ref->pal = Raw555;
+		else {	/* L(s,t) = k0 + (k1-k0) s + (k3-k0) t + D s t at texel centres, in 16.16 rows */
+			double k0 = tx->lkey[0] * 16384.0, k1 = tx->lkey[1] * 16384.0, k2 = tx->lkey[2] * 16384.0, k3 = tx->lkey[3] * 16384.0;
+			double D = k0 - k1 + k2 - k3, sB = (s1 - s0) / ref->w, tB = (t1 - t0) / ref->h, sA = s0 + 0.5 * sB, tA = t0 + 0.5 * tB;
+			ref->pal = FadePad[1];
+			ref->la = (int)floor(k0 + (k1 - k0) * sA + (k3 - k0) * tA + D * sA * tA + 0.5);
+			ref->lb = (int)floor(((k1 - k0) + D * tA) * sB + 0.5);
+			ref->lc = (int)floor(((k3 - k0) + D * sA) * tB + 0.5);
+			ref->ld = (int)floor(D * sB * tB + 0.5);
+		}
+		return;
+	}
+	{ int pl = ppush(NR_P_LEVEL); ref->p = ntex_level(tx, li, lj); pswitch(pl); }
+	ref->pitch = tx->w >> li;
+	ref->p += (int)(t0 * (tx->h >> lj) + 0.5) * ref->pitch + (int)(s0 * (tx->w >> li) + 0.5);
 }
 
 /* Draw one patch: g = 9 view-space points (col along s / texture x, row along t / texture y),
@@ -264,7 +297,7 @@ static void emit(const vec3 *g, ntex *tx, double s0, double s1, double t0, doubl
 		float q[4][2];
 		double ls = 0, lt = 0, fs = (s1 - s0) * tx->w, ft = (t1 - t0) * tx->h;
 		int li, lj, flat;
-		nvtexref ref;
+		nvtexref ref = { 0 };
 		int pp = ppush(NR_P_LEAF);
 		if (!projected) for (k = 0; k < 9; k++) project(g[k], p[k]);
 		for (r = 0; r < 3; r++) { double l = dist2(p[r], p[3 + r]) + dist2(p[3 + r], p[6 + r]); if (l > ls) ls = l; }
@@ -284,10 +317,7 @@ static void emit(const vec3 *g, ntex *tx, double s0, double s1, double t0, doubl
 		} else {
 			li = pick_level(ns, ls * O->density, tx->lw - 2);
 			lj = pick_level(nt, lt * O->density, tx->lh - 2);
-			{ int pl = ppush(NR_P_LEVEL); ref.p = ntex_level(tx, li, lj); pswitch(pl); }
-			ref.pitch = tx->w >> li;
-			ref.w = ns >> li; ref.h = nt >> lj;
-			ref.p += (int)(t0 * (tx->h >> lj) + 0.5) * ref.pitch + (int)(s0 * (tx->w >> li) + 0.5);
+			tex_ref(tx, s0, s1, t0, t1, li, lj, &ref);
 		}
 		flat = near_bilinear(p[3], p[0], p[6], O->flat_px) && near_bilinear(p[5], p[2], p[8], O->flat_px) &&
 			near_bilinear(p[1], p[0], p[2], O->flat_px) && near_bilinear(p[7], p[6], p[8], O->flat_px);
@@ -469,6 +499,7 @@ static int prepare_side(nside *ns, int seg, int s)
 	}
 	ns->tex = ntex_new(W, H, ns->alpha);
 	ns->tex->level = side_level; ns->tex->user = ns;
+	ns->tex->idx = ns->idx; ns->tex->idx_w = W; ns->tex->lkey = ns->key; ns->tex->nolight = ns->nolight;
 	ns->lkey = (unsigned *)qp_alloc(NTEX_MAXL * NTEX_MAXL * sizeof(unsigned));
 	for (k = 0; k < 4; k++) {
 		ns->vn[k] = Mine.segments[seg].verts[Side_to_verts[s][k]];
@@ -583,6 +614,7 @@ static void draw_mine(int start, int max)
    viewer, so rows change as the camera moves: only the level being streamed is relit. */
 typedef struct {
 	int key, piece, w, h, alpha, nolight, row;
+	int lkey[4];	/* row as corner keys (quarter rows) for lighting while streaming */
 	ubyte *idx;
 	ntex *t;
 	unsigned char lrow[NTEX_MAXL * NTEX_MAXL];	/* row each level was lit with, 255 = never */
@@ -638,6 +670,7 @@ static void bake_piece(mface *mf, const sw_vert *a, const sw_vert *b, const sw_v
 	if (mf->t) ntex_free(mf->t);
 	mf->t = ntex_new(W, H, mf->alpha);
 	mf->t->level = mface_level; mf->t->user = mf;
+	mf->t->idx = mf->idx; mf->t->idx_w = W; mf->t->lkey = mf->lkey; mf->t->nolight = mf->nolight;
 	memset(mf->lrow, 255, sizeof(mf->lrow));
 	mf->w = W; mf->h = H;
 }
@@ -689,16 +722,16 @@ static void model_piece(const sw_vert *a, const sw_vert *b, const sw_vert *c, co
 	if (row < 0) row = 0; else if (row > 31) row = 31;
 	W = mf->w; H = mf->h;
 	mf->row = row;
+	mf->lkey[0] = mf->lkey[1] = mf->lkey[2] = mf->lkey[3] = row * 4;
 	Nrs.model_pieces++;
 	{	/* depth nearly constant across the piece (all but big near faces): a BTex from the corners */
 		double zmin = a->p.z, zmax = a->p.z;
 		for (k = 1; k < 4; k++) { if (cv[k]->p.z < zmin) zmin = cv[k]->p.z; if (cv[k]->p.z > zmax) zmax = cv[k]->p.z; }
 		if (zmax < zmin * 1.15 && !out_of_range((const float (*)[2])p, 4)) {
 			float q[4][2];
-			nvtexref ref;
+			nvtexref ref = { 0 };
 			int li = pick_level(W, ls * O->density, mf->t->lw - 2), lj = pick_level(H, lt * O->density, mf->t->lh - 2);
-			{ int pp = ppush(NR_P_LEVEL); ref.p = ntex_level(mf->t, li, lj); pswitch(pp); }
-			ref.pitch = W >> li; ref.w = W >> li; ref.h = H >> lj;
+			tex_ref(mf->t, 0, 1, 0, 1, li, lj, &ref);
 			q[0][0] = p[0][0]; q[0][1] = p[0][1];	/* TL = a (s0, t0) */
 			q[1][0] = p[3][0]; q[1][1] = p[3][1];	/* BL = d (s0, t1) */
 			q[2][0] = p[1][0]; q[2][1] = p[1][1];	/* TR = b (s1, t0) */
@@ -1068,7 +1101,7 @@ static void draw_cockpit_x(int all)
 	int i;
 	for (i = 0; i < nct; i++) {
 		ctile *c = &ct[i];
-		nvtexref ref;
+		nvtexref ref = { 0 };
 		float q[4][2];
 		if (!all && !c->over_hole) continue;
 		ref.p = c->t->rip[0][0]; ref.pitch = c->t->w; ref.w = c->t->w; ref.h = c->t->h;
@@ -1093,6 +1126,9 @@ int nr_init(qscene *sc, const nr_opts *o)
 	unsigned col = 0;
 	O = o;
 	ntex_init_palette();
+	memcpy(FadePad[0], Fade555[0], sizeof(FadePad[0]));
+	memcpy(FadePad[1], Fade555, sizeof(Fade555));
+	memcpy(FadePad[33], Fade555[31], sizeof(FadePad[33]));
 	build_side_grids();
 	{	/* every solid side's texels at load, like the original's level load (none mid-sequence) */
 		double t0 = now_ms();
