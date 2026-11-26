@@ -18,7 +18,9 @@ ran on 486s; rendering was always the cost).
   (imul/shrd, idiv truncation, the sqrt and sin/cos/acos table code) is bit-identical. D1X's C
   versions are a cross-check only.
 - **Random numbers:** gameplay calls `rand()` 80+ times (AI 32, fireball 31, laser 14...).
-  Provide Watcom's generator (check the Open Watcom clib source), not MSVC's.
+  Watcom's is the ANSI C example LCG: `seed = seed * 1103515245 + 12345; return (seed >> 16) & 0x7fff`,
+  default seed 1, RAND_MAX 32767 (verified 2026-11-26: Open Watcom 2 clib, 12 values from seed 1 and
+  srand(1234) match). MSVC's differs (214013 / 2531011): the port supplies its own rand/srand.
 - **Time:** `timer_get_fixed_seconds()` (PIT based) becomes QPC to fix seconds; GAME.C's frame-time
   calculation and caps stay as written.
 - **Input:** DirectInput (DX5), as the 3dfx Windows port did: keyboard, mouse (relative mickeys),
@@ -62,7 +64,6 @@ the loaders, the game's data structures, effects and the renderer, but not physi
 - **Dec 16-22:** stability, minimal menu (start level 1), sound if time allows.
 
 ## Open items
-- Watcom `rand()` algorithm: confirm with d1bench / Open Watcom source.
 - Demos: stock DESCENT.DEM (Destination Saturn 1.4a; WHS share /refs/DESCENT.DEM, 2.2 MB) is demo
   version 13, registered, starts on **level 10** with a fresh ship: playable by 1.5, used for Dec 2.
   Recorded on a brutal difficulty: the player gets hammered, with cockpit and external (death)
