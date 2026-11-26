@@ -21,15 +21,17 @@ ran on 486s; rendering was always the cost).
   Provide Watcom's generator (check the Open Watcom clib source), not MSVC's.
 - **Time:** `timer_get_fixed_seconds()` (PIT based) becomes QPC to fix seconds; GAME.C's frame-time
   calculation and caps stay as written.
-- **Input:** keyboard / mouse (mickeys) / joystick behind Parallax's BIOS API (key.c, mouse.c,
-  joyc.c), fed from Win32/DirectInput (DX5); KCONFIG.C untouched.
+- **Input:** DirectInput (DX5), as the 3dfx Windows port did: keyboard, mouse (relative mickeys),
+  joystick, behind Parallax's BIOS API (key.c, mouse.c, joyc.c); KCONFIG.C and CONTROLS.C untouched.
+- **Reference build:** d1bench (Code/d1bench) is the same Parallax source built with Open Watcom on
+  Wub. It answers exactness questions directly (rand(), maths results) rather than by inference.
 
 ## Layers
 | Parallax | Ours |
 |---|---|
 | MAIN (game; not EDITOR, MED*, K* editor files, network/modem/serial/IPX) | compiled as is; net/modem stubbed |
 | LIB/FIX, VECMAT, DIV asm | VC6 `__asm` transliteration |
-| BIOS (key, mouse, joy, timer, DPMI) | Win32 platform layer, same API |
+| BIOS (key, mouse, joy, timer, DPMI) | Win32 platform layer, same API; input via DirectInput (DX5) |
 | CFILE, HOGFILE, PIGGY, BM, GAMEMINE/GAMESAVE | Parallax's, compiled (exact data load) |
 | 3D + TEXMAP + RENDER.C drawing | QuadPyro NV1 renderer, reading Parallax's Segments/Objects/Vertices (fix -> double at the boundary) |
 | 2D (canvas, fonts, bitblt; 6 asm files) | Parallax's C with asm replaced, into a system-memory 8-bit canvas, uploaded to the NV1 (cockpit, HUD, menus) |
@@ -40,15 +42,27 @@ Parallax physics, controls, wall collisions, doors and cockpit/HUD in level 1. R
 are compiled in from the start (the code is too interlinked to leave out) but gated off until
 flight is solid.
 
+## Testing: demos as the timedemo
+Descent's demo system (NEWDEMO.C) records object positions and events per frame, so playback needs
+the loaders, the game's data structures, effects and the renderer, but not physics, AI or input.
+- **Timedemo mode:** play every recorded frame as fast as possible, logging the same per-frame and
+  per-state stats as QuadPyro's bench (fps, submit/wait, CPU sections). runbench-style script.
+- **Demos:** stock demos if the user has them (none in DESCENT.HOG), and a level 1 flythrough the
+  user records in the real game. The same demo through d1bench gives the software baseline on
+  identical content.
+- **Gameplay exactness (later):** record controls + frame times instead of positions, replay through
+  both d1bench and the port, compare object state per frame. Drift = a non-exact routine.
+
 ## Schedule (Wednesdays are Wub test nights)
 - **Dec 2:** Parallax game code builds under VC6 (`/Zp1`, maths asm ported, stubs); loads level 1
-  through Parallax's own loaders; renders a static view through the NV1 renderer on Wub.
-- **Dec 9:** fly level 1: game loop, physics, collisions, doors; keyboard + mouse.
+  through Parallax's own loaders; **plays a level 1 demo** through the NV1 renderer on Wub (timedemo).
+- **Dec 9:** fly level 1: game loop, physics, collisions, doors; DirectInput keyboard + mouse.
 - **Dec 16:** cockpit/HUD via the 2D canvas; robots/weapons on if stable; free-flight performance
   pass (worst views, not a scripted path). GO / NO-GO for the showing.
 - **Dec 16-22:** stability, minimal menu (start level 1), sound if time allows.
 
 ## Open items
-- Watcom `rand()` algorithm: confirm from Open Watcom source.
+- Watcom `rand()` algorithm: confirm with d1bench / Open Watcom source.
+- Demos: which stock demos exist; the user's level 1 recording (game version must be 1.5).
 - Free-flight worst cases for the renderer (the exit sequence was a fixed path).
 - Sound route (DirectSound vs NV1 audio vs SB16) for later.
