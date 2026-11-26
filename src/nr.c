@@ -720,8 +720,8 @@ static void model_piece(const sw_vert *a, const sw_vert *b, const sw_vert *c, co
 	mface *mf;
 	cv[0] = a; cv[1] = b; cv[2] = c; cv[3] = d;
 	for (k = 0; k < 4; k++) if (cv[k]->p.z <= NEAR_Z) return;
-	for (k = 0; k < 4; k++) project(cv[k]->p, p[k]);
-	if ((outcode(a->p) & outcode(b->p) & outcode(c->p) & outcode(d->p)) != 0) { Nrs.culled++; return; }
+	for (k = 0; k < 4; k++) { p[k][0] = cv[k]->sx; p[k][1] = cv[k]->sy; }	/* projected once per point by the walk */
+	if ((a->oc & b->oc & c->oc & d->oc) != 0) { Nrs.culled++; return; }
 	{
 		double l2;
 		ls = dist2(p[0], p[1]); l2 = dist2(p[3], p[2]); if (l2 > ls) ls = l2;
@@ -804,7 +804,7 @@ static void prebake_model(int model)
 	mat3 id;
 	memset(&id, 0, sizeof(id));
 	id.rvec.x = id.uvec.y = id.fvec.z = 1;
-	em.flat = m_noflat; em.tmap = m_prebake; em.ctx = NULL; em.all = 1;
+	em.flat = m_noflat; em.tmap = m_prebake; em.ctx = NULL; em.all = 1; em.proj = NULL;
 	if (model >= 0) draw_polygon_model_ex(&cam, model, v3(0, 0, 10), &id, 1.0, &em);
 }
 
@@ -821,6 +821,8 @@ static int sphere_outside(vec3 c, double r)
 	return 0;
 }
 
+static void m_proj(void *ctx, vec3 p, float *s, int *oc) { (void)ctx; project(p, s); *oc = outcode(p); }
+
 static void draw_model_x(int model, vec3 pos, const mat3 *orient, double light)
 {
 	model_emitter em;
@@ -828,7 +830,7 @@ static void draw_model_x(int model, vec3 pos, const mat3 *orient, double light)
 	if (model < 0 || model >= Pig.n_polymodels) return;
 	if (sphere_outside(sw_to_view(&cam, pos), Pig.models[model].rad)) { Nrs.culled++; return; }
 	mc.light = light;
-	em.flat = m_flat; em.tmap = m_tmap; em.ctx = &mc; em.all = 0;
+	em.flat = m_flat; em.tmap = m_tmap; em.ctx = &mc; em.all = 0; em.proj = m_proj;
 	draw_polygon_model_ex(&cam, model, pos, orient, light, &em);
 }
 static void draw_model(int model, vec3 pos, const mat3 *orient, double light)

@@ -26,7 +26,7 @@ typedef struct {
 	double tex_needed;
 } sw_view;
 
-typedef struct { vec3 p; double u, v, l; } sw_vert;	/* world-space vertex; u, v in texture widths; l 0..1 */
+typedef struct { vec3 p; double u, v, l; float sx, sy; int oc; } sw_vert;	/* sx, sy, oc: screen point and outcode, when the walk projects (model_emitter.proj) */	/* world-space vertex; u, v in texture widths; l 0..1 */
 
 void sw_init(sw_view *vw, int w, int h);
 void sw_set_window(sw_view *vw, int x, int y, int w, int h);	/* the 3D canvas; default the whole frame */

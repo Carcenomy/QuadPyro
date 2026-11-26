@@ -38,6 +38,7 @@ int pow2_at_least(double n, int lo, int hi);
 int ilog2(int n);
 /* a whole bitmap (sprites, the planet, model textures): resampled to powers of two (nearest),
    full bright; cached by bitmap. Transparent bitmaps come back as cutouts. */
+extern int Ntex_bm_made;
 ntex *ntex_of_bitmap(const qbitmap *bm);
 
 #endif

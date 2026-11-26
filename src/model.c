@@ -9,6 +9,8 @@
 #define MAX_POINTS 1000
 static vec3 pts_view[MAX_POINTS];	/* points in view space */
 static vec3 pts_model[MAX_POINTS];	/* and in model space (for facing tests) */
+static float pts_scr[MAX_POINTS][2];	/* and on screen, with outcodes (compiled walk, emitter.proj) */
+static int pts_oc[MAX_POINTS];
 static int flatcol_init[MAX_POLYGON_MODELS];
 
 typedef struct {
@@ -75,6 +77,7 @@ static void walk(mctx *c, const ubyte *d, int o, vec3 off, int depth)
 					v[i].u = FIX2D(rd32(uvl + i * 12));
 					v[i].v = FIX2D(rd32(uvl + i * 12 + 4));
 					v[i].l = l;
+					if (c->em && c->em->proj) { float s[2]; c->em->proj(c->em->ctx, v[i].p, s, &v[i].oc); v[i].sx = s[0]; v[i].sy = s[1]; }
 				}
 				if (c->em) c->em->tmap(c->em->ctx, v, n, model_texture(c->pm, rd16(d + o + 28)), (c->modelnum << 20) ^ o);
 				else sw_tmap_view(c->vw, v, n, model_texture(c->pm, rd16(d + o + 28)), 1);
@@ -226,10 +229,12 @@ static void walk_compiled(mctx *c, const cop *k, vec3 off, int depth)
 		case C_END: return;
 		case C_DEFP: {
 			int i;
+			int proj = c->em && c->em->proj != NULL;
 			for (i = 0; i < k->n && k->start + i < MAX_POINTS; i++) {
 				vec3 m = vadd(k->pts[i], off);
-				pts_model[k->start + i] = m;
-				pts_view[k->start + i] = v3(vdot(c->mr, m) + c->mt.x, vdot(c->mu, m) + c->mt.y, vdot(c->mf, m) + c->mt.z);
+				int j = k->start + i;
+				pts_view[j] = v3(vdot(c->mr, m) + c->mt.x, vdot(c->mu, m) + c->mt.y, vdot(c->mf, m) + c->mt.z);
+				if (proj) c->em->proj(c->em->ctx, pts_view[j], pts_scr[j], &pts_oc[j]);
 			}
 			break;
 		}
@@ -250,7 +255,9 @@ static void walk_compiled(mctx *c, const cop *k, vec3 off, int depth)
 				int i;
 				l = (0.25 + l * 0.75) * c->light;
 				for (i = 0; i < k->n; i++) {
-					v[i].p = pts_view[k->idx[i]];
+					int j = k->idx[i];
+					v[i].p = pts_view[j];
+					v[i].sx = pts_scr[j][0]; v[i].sy = pts_scr[j][1]; v[i].oc = pts_oc[j];
 					v[i].u = k->uv[i * 2]; v[i].v = k->uv[i * 2 + 1];
 					v[i].l = l;
 				}

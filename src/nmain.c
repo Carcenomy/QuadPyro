@@ -88,7 +88,7 @@ int native_bench(qscene *sc, const qendseq_opts *eo, const nr_opts *o, int hw, i
 	enum { NS = 8 };
 	double per[NS], sub[NS], wt[NS], bake[NS], mx[NS], tex[NS], qp[NS], bp[NS], fill[NS], est[NS];
 	double prof[NS][NR_P_N + 1];	/* + the sequence step (endseq_frame) */
-	int nfr[NS], frame = 0, aborted = 0, k, j;
+	int nfr[NS], bmm[NS], frame = 0, aborted = 0, k, j;
 	double tstart, tprev, c_start, c_end, cyc_per_ms;
 	char host[64], dir[MAX_PATH], path[MAX_PATH];
 	DWORD hl = sizeof(host);
@@ -97,7 +97,7 @@ int native_bench(qscene *sc, const qendseq_opts *eo, const nr_opts *o, int hw, i
 	HWND hw_wnd;
 	FILE *f;
 	MSG msg;
-	for (k = 0; k < NS; k++) { per[k] = sub[k] = wt[k] = bake[k] = mx[k] = tex[k] = qp[k] = bp[k] = fill[k] = est[k] = 0; nfr[k] = 0; for (j = 0; j <= NR_P_N; j++) prof[k][j] = 0; }
+	for (k = 0; k < NS; k++) { per[k] = sub[k] = wt[k] = bake[k] = mx[k] = tex[k] = qp[k] = bp[k] = fill[k] = est[k] = 0; nfr[k] = 0; bmm[k] = 0; for (j = 0; j <= NR_P_N; j++) prof[k][j] = 0; }
 	if (!GetComputerNameA(host, &hl)) strcpy(host, "UNKNOWN");
 	memset(&wc, 0, sizeof(wc));
 	wc.lpfnWndProc = nb_wndproc; wc.hInstance = GetModuleHandle(NULL); wc.lpszClassName = "QuadPyroNV1";
@@ -121,7 +121,7 @@ int native_bench(qscene *sc, const qendseq_opts *eo, const nr_opts *o, int hw, i
 		}
 		if (aborted) break;
 		if (s < 0 || s >= NS) s = 0;
-		nr_frame(sc, eo, o);
+		{ int b0 = Ntex_bm_made; nr_frame(sc, eo, o); bmm[s] += Ntex_bm_made - b0; }
 		now = qpc_ms();
 		{	/* this frame: period since the last one ended (incl. the sequence step), CPU in draw calls,
 			   waiting for the card (the previous flip / a full queue), bakes, workload */
@@ -168,6 +168,9 @@ int native_bench(qscene *sc, const qendseq_opts *eo, const nr_opts *o, int hw, i
 			nfr[k], pm > 0 ? 1000.0 / pm : 0.0, pm, mx[k], sm, wt[k] / n, pm - sm - wt[k] / n, bake[k] / n,
 			qp[k] / n, bp[k] / n, tex[k] / n, fill[k] / n, est[k] / n);
 	}
+	fprintf(f, "bitmaps converted (sprite cache misses) per state:");
+	for (k = 0; k < NS; k++) if (nfr[k]) fprintf(f, " %d", bmm[k]);
+	fprintf(f, "\n");
 	fprintf(f, "CPU outside draw calls, ms per frame by section (seq = the sequence step):\n%-12s", "state");
 	for (j = 0; j < NR_P_N; j++) fprintf(f, " %8s", Nr_prof_names[j]);
 	fprintf(f, " %8s\n", "seq");

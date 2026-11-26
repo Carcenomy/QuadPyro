@@ -102,6 +102,7 @@ const u16 *ntex_level(ntex *t, int i, int j)
 /* ---- whole bitmaps ---- */
 typedef struct { const ubyte *key; ntex *t; } bmcache;
 static bmcache bmc[512];
+int Ntex_bm_made;	/* bitmaps converted (a count that grows during a sequence = the cache is thrashing) */
 
 ntex *ntex_of_bitmap(const qbitmap *bm)
 {
@@ -109,8 +110,17 @@ ntex *ntex_of_bitmap(const qbitmap *bm)
 	int w, h, x, y, alpha;
 	ntex *t;
 	if (!bm || !bm->data) return NULL;
-	slot = (unsigned)(((size_t)bm->data >> 4) * 2654435761u) >> 23;
-	if (bmc[slot].key == bm->data) return bmc[slot].t;
+	{	/* 8-way probe: two bitmaps hashing alike must not evict each other every frame */
+		unsigned home = (unsigned)(((size_t)bm->data >> 4) * 2654435761u) >> 23, k;
+		slot = home;
+		for (k = 0; k < 8; k++) {
+			unsigned s2 = (home + k) & 511;
+			if (bmc[s2].key == bm->data) return bmc[s2].t;
+			if (!bmc[s2].key && slot == home && bmc[home].key) slot = s2;	/* first free slot */
+		}
+		if (!bmc[home].key) slot = home;
+	}
+	Ntex_bm_made++;
 	alpha = (bm->flags & (BM_FLAG_TRANSPARENT | BM_FLAG_SUPER_TRANSPARENT)) != 0;
 	if (!alpha) {	/* sprites are drawn masked even without the flag (gr_bitmapm): look for 255 */
 		for (x = 0; x < bm->w * bm->h; x++) if (bm->data[x] == 255) { alpha = 1; break; }
