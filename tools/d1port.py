@@ -23,11 +23,15 @@ SRC = os.path.join(OUT, 'd1src')
 OBJ = os.path.join(OUT, 'd1obj')
 LOG = os.path.join(OUT, 'd1port.log')
 sys.path.insert(0, HERE)
-from d1patches import PATCHES  # noqa: E402
+from d1patches import PATCHES, REGEX, VOID_FUNCS  # noqa: E402
 
 DIRS = ['MISC', 'FIX', 'CFILE', '2D', 'BIOS', 'IFF', 'DIV', 'MEM', 'VECMAT', '3D', 'TEXMAP', 'MAIN']
+# replaced wholesale, not compiled: BIOS -> our Win32/DirectInput platform layer (same API);
+# 3D and TEXMAP -> the QuadPyro renderer (their headers stay, the game includes them)
+REPLACED = ['BIOS', '3D', 'TEXMAP']
 DEFS = ['/DNETWORK', '/DRELEASE', '/DNDEBUG']	# Parallax's MAIN makefile flags
-CFLAGS = ['/nologo', '/c', '/W2', '/Zp1', '/J', '/O2'] + DEFS
+CFLAGS = ['/nologo', '/c', '/W3', '/Zp1', '/J', '/O2', '/FIqpcompat.h'] + DEFS
+COMPAT = os.path.join(ROOT, 'src', 'd1')
 BS = chr(92)
 LF, CRLF = chr(10), chr(13) + chr(10)
 
@@ -101,6 +105,82 @@ def prepare(keep):
         if n == 0 or (count is not None and n != count):
             raise SystemExit('patch failed: %s: %r found %d times' % (path, old[:60], n))
         open(p, 'w', encoding='latin-1', newline='').write(s.replace(old, new))
+    for path, rx, new, count in REGEX:
+        p = os.path.join(SRC, path)
+        s = open(p, encoding='latin-1', newline='').read()
+        crlf = CRLF in s
+        s = s.replace(CRLF, LF)
+        s2, n = re.subn(rx, new, s, flags=re.M | re.S)
+        if n == 0 or (count is not None and n != count):
+            raise SystemExit('regex patch failed: %s: %r matched %d times' % (path, rx[:60], n))
+        open(p, 'w', encoding='latin-1', newline='').write(s2.replace(LF, CRLF) if crlf else s2)
+    void_funcs()
+    for f in os.listdir(COMPAT):	# qpcompat.h (force-included) and empty stand-ins for DOS headers
+        if f.lower().endswith('.h'):
+            shutil.copy(os.path.join(COMPAT, f), os.path.join(SRC, 'LIB', f))
+
+
+def typeless_to_void(s, fn):
+    """`fn(...);` declared at column 0 with no type (implicit int), optionally extern -> void"""
+    return re.sub(r'^(extern\s+)?(' + fn + r'\s*\([^;{}]*\)\s*;)', r'\1void \2', s, flags=re.M)
+
+
+def blank_comments(s):
+    """s with /* */ and // comments turned to spaces (newlines kept), same length"""
+    return re.sub(r'/\*.*?\*/|//[^\n]*', lambda m: re.sub(r'[^\n]', ' ', m.group()), s, flags=re.S)
+
+
+def top_level_start(s, pos):
+    """start of the top-level item (function definition or declaration) containing pos: Parallax
+    style puts a function's { at column 0, so back up to the last column-0 { before pos, then over
+    its header lines to the blank line / ; / } / #line above"""
+    brace = s.rfind(LF + '{', 0, pos)
+    if brace < 0:
+        return None
+    i = brace
+    while True:
+        j = s.rfind(LF, 0, i)
+        line = s[j + 1:i].strip()
+        if j < 0 or not line or line.endswith((';', '}')) or line.startswith(('#', '//', '*/')) or line.endswith('*/'):
+            return i + 1
+        i = j
+
+
+def void_funcs():
+    """VOID_FUNCS: `void` on typeless declarations (headers and the file itself), and the
+    definition's header as a prototype in front of the top-level item holding the first call
+    (see d1patches.py)"""
+    headers = []
+    for root, _, files in os.walk(SRC):
+        headers += [os.path.join(root, f) for f in files if f.upper().endswith('.H')]
+    byfile = {}
+    for path, fn in VOID_FUNCS:
+        byfile.setdefault(path, []).append(fn)
+    for path, fns in byfile.items():
+        p = os.path.join(SRC, path)
+        s = open(p, encoding='latin-1', newline='').read()
+        crlf = CRLF in s
+        s = s.replace(CRLF, LF)
+        for fn in fns:
+            for h in headers:
+                hs = open(h, encoding='latin-1', newline='').read()
+                hs2 = typeless_to_void(hs, fn)
+                if hs2 != hs:
+                    open(h, 'w', encoding='latin-1', newline='').write(hs2)
+            s = typeless_to_void(s, fn)
+            m = re.search(r'^((?:static\s+)?void\s+' + fn + r'\s*\([^)]*\))\s*(?://[^\n]*)?\n?\s*\{', s, re.M)
+            if not m:
+                raise SystemExit('void_funcs: no `void %s(...)` definition in %s' % (fn, path))
+            proto = ' '.join(m.group(1).split()) + ';'
+            use = re.search(r'\b' + fn + r'\s*\(', blank_comments(s))	# not a mention in a comment
+            if use.start() >= m.start():
+                continue	# first mention is the definition itself: only the declarations needed fixing
+            at = top_level_start(s, use.start()) or 0
+            incs = [i.end() for i in re.finditer(r'^#include[^\n]*\n', s[:use.start()], re.M)]
+            if incs and at < incs[-1]:
+                at = incs[-1]	# never above the includes the prototype's types come from
+            s = s[:at] + proto + '\t/* qp: d1patches.VOID_FUNCS */' + LF + s[at:]
+        open(p, 'w', encoding='latin-1', newline='').write(s.replace(LF, CRLF) if crlf else s)
 
 
 def compile_all(env):
@@ -112,12 +192,14 @@ def compile_all(env):
         for n in objlist(SRC, d):
             c = [f for f in os.listdir(sd) if f.lower() == n + '.c']
             a = [f for f in os.listdir(sd) if f.lower() == n + '.asm']
-            if c:
+            if c and d in REPLACED:
+                results.append((d, n, 'replaced', None, ''))
+            elif c:
                 cmd = [env['QP_CL']] + CFLAGS + ['/Fo' + os.path.join(od, n + '.obj'), c[0]]
                 p = subprocess.run(cmd, cwd=sd, env=env, capture_output=True, text=True, errors='replace')
                 results.append((d, n, 'c', p.returncode, p.stdout + p.stderr))
             elif a:
-                results.append((d, n, 'asm', None, ''))
+                results.append((d, n, 'asm' if d not in REPLACED else 'replaced', None, ''))
             else:
                 results.append((d, n, 'missing', None, ''))
     return results
@@ -133,8 +215,8 @@ def main():
     ok = [r for r in res if r[2] == 'c' and r[3] == 0]
     bad = [r for r in res if r[2] == 'c' and r[3] != 0]
     asm = [r for r in res if r[2] == 'asm']
-    print('C files: %d compiled, %d failed; asm (to replace): %d; missing: %d' %
-          (len(ok), len(bad), len(asm), len([r for r in res if r[2] == 'missing'])))
+    print('C files: %d compiled, %d failed; asm in kept dirs (to port): %d; replaced dirs: %d files; missing: %d' %
+          (len(ok), len(bad), len(asm), len([r for r in res if r[2] == 'replaced']), len([r for r in res if r[2] == 'missing'])))
     if '--census' in sys.argv:
         codes = collections.Counter()
         for d, n, kind, rc, out in bad:
