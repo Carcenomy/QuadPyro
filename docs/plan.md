@@ -149,3 +149,10 @@ quantised to quarter fade rows), with an integer loop over a stored palette-inde
 lookup per texel) and lazy rebuild of its reduced levels. Sim: ~47 sides relit per frame, 0.38 ms
 per frame on the build PC; Wub's figure is the bench's relight column. -staticlight keeps the
 decided level-light-only mode; runnv1.bat benches both. Default = dynamic until the user decides.
+
+## DECISION 2026-11-26 (user): 640x400 parked
+640x400x16 would cut NV1 time (~25% in quadbuild's 2026-11-22 test) and suits Descent (exact 2x of
+320x200 art and cockpit), but the same test hard-locked Wub. QuadPyro now always sets a hardware clip
+and never sends points beyond +-2040 px, which addresses the suspected cause (unproven). User: leave
+it for much later; 640x480 is stable and quick enough. If revisited: opt-in script only, requiring the
+desktop already at 640x400x16, 4:3 pixel-aspect correction, cockpit/letterbox at 2x.
