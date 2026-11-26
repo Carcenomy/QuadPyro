@@ -118,9 +118,9 @@ static int outcode(vec3 v)
 
 static void project(vec3 v, float *out)
 {
-	double z = v.z < NEAR_Z ? NEAR_Z : v.z;
-	out[0] = (float)(cam.cx + v.x * cam.sx / z);
-	out[1] = (float)(cam.cy - v.y * cam.sy / z);
+	double iz = 1.0 / (v.z < NEAR_Z ? NEAR_Z : v.z);	/* one divide per point */
+	out[0] = (float)(cam.cx + v.x * cam.sx * iz);
+	out[1] = (float)(cam.cy - v.y * cam.sy * iz);
 }
 
 static double dist2(const float *a, const float *b)
@@ -174,7 +174,10 @@ static void tex_ref(ntex *tx, double s0, double s1, double t0, double t1, int li
 		ref->ixpitch = tx->idx_w * sys; ref->sx = sxs;
 		ref->cut = tx->alpha;
 		if (tx->nolight) ref->pal = Raw555;
-		else {	/* L(s,t) = k0 + (k1-k0) s + (k3-k0) t + D s t at texel centres, in 16.16 rows */
+		else if (tx->lkey[0] == tx->lkey[1] && tx->lkey[1] == tx->lkey[2] && tx->lkey[2] == tx->lkey[3]) {
+			ref->pal = FadePad[1];	/* one light over the region (model faces, evenly lit walls) */
+			ref->la = tx->lkey[0] * 16384;
+		} else {	/* L(s,t) = k0 + (k1-k0) s + (k3-k0) t + D s t at texel centres, in 16.16 rows */
 			double k0 = tx->lkey[0] * 16384.0, k1 = tx->lkey[1] * 16384.0, k2 = tx->lkey[2] * 16384.0, k3 = tx->lkey[3] * 16384.0;
 			double D = k0 - k1 + k2 - k3, sB = (s1 - s0) / ref->w, tB = (t1 - t0) / ref->h, sA = s0 + 0.5 * sB, tA = t0 + 0.5 * tB;
 			ref->pal = FadePad[1];
@@ -573,6 +576,7 @@ static void draw_side(int seg, int s)
 }
 
 static void draw_object(const qobj *o, double light);
+static const qobj *Skip_obj;	/* the ship the camera rides (not drawn; shown only in lookback) */
 
 typedef struct { double d; int i; } ord_t;
 static int cmp_far(const void *a, const void *b)
@@ -607,7 +611,7 @@ static void draw_mine(int start, int max)
 				for (v = 0; v < 8; v++) sum += render_vertex_light(Mine.segments[seg].verts[v]);
 				l += sum / 8;
 			}
-			if (ob->type == OBJ_PLAYER && vmag(vsub(ob->pos, cam.pos)) < 1.0) continue;	/* the viewer's own ship */
+			if (ob == Skip_obj || (ob->type == OBJ_PLAYER && vmag(vsub(ob->pos, cam.pos)) < 1.0)) continue;	/* the viewer's own ship */
 			draw_object(ob, l > 1 ? 1 : l);
 		}
 	}
@@ -686,19 +690,17 @@ static mface *mface_get(const sw_vert *a, const sw_vert *b, const sw_vert *c, co
 	double us, ut;
 	int W, H, k, slot;
 	mface *mf;
-	us = sqrt((b->u - a->u) * (b->u - a->u) * bm->w * bm->w + (b->v - a->v) * (b->v - a->v) * bm->h * bm->h);
-	ut = sqrt((d->u - a->u) * (d->u - a->u) * bm->w * bm->w + (d->v - a->v) * (d->v - a->v) * bm->h * bm->h);
-	/* baked once per face piece and light row at the source's texel density (max 64); reduced
-	   levels come from its rip-map, so the piece's size on screen never forces a rebake */
-	W = pow2_at_least(us, 4, 64);
-	H = pow2_at_least(ut, 4, 64);
 	slot = (int)(((unsigned)key * 2654435761u + (unsigned)piece * 40503u) % MFACES);
 	for (k = 0; k < 8; k++) {	/* linear probe; a miss takes a free slot, else the home slot */
 		mf = &mfaces[(slot + k) % MFACES];
-		if (mf->t && mf->key == key && mf->piece == piece && mf->w == W && mf->h == H) break;
+		if (mf->t && mf->key == key && mf->piece == piece) return mf;	/* size is fixed per piece */
 	}
-	if (k == 8) {
+	{	/* miss: baked once per face piece at the source's texel density (max 64) */
 		double t0 = now_ms();
+		us = sqrt((b->u - a->u) * (b->u - a->u) * bm->w * bm->w + (b->v - a->v) * (b->v - a->v) * bm->h * bm->h);
+		ut = sqrt((d->u - a->u) * (d->u - a->u) * bm->w * bm->w + (d->v - a->v) * (d->v - a->v) * bm->h * bm->h);
+		W = pow2_at_least(us, 4, 64);
+		H = pow2_at_least(ut, 4, 64);
 		for (k = 0; k < 8 && mfaces[(slot + k) % MFACES].t; k++) ;
 		mf = &mfaces[(slot + (k < 8 ? k : 0)) % MFACES];
 		{ int pp = ppush(NR_P_MBAKE); bake_piece(mf, a, b, c, d, bm, W, H); pswitch(pp); }
@@ -720,8 +722,11 @@ static void model_piece(const sw_vert *a, const sw_vert *b, const sw_vert *c, co
 	for (k = 0; k < 4; k++) if (cv[k]->p.z <= NEAR_Z) return;
 	for (k = 0; k < 4; k++) project(cv[k]->p, p[k]);
 	if ((outcode(a->p) & outcode(b->p) & outcode(c->p) & outcode(d->p)) != 0) { Nrs.culled++; return; }
-	ls = dist2(p[0], p[1]); if (dist2(p[3], p[2]) > ls) ls = dist2(p[3], p[2]);
-	lt = dist2(p[0], p[3]); if (dist2(p[1], p[2]) > lt) lt = dist2(p[1], p[2]);
+	{
+		double l2;
+		ls = dist2(p[0], p[1]); l2 = dist2(p[3], p[2]); if (l2 > ls) ls = l2;
+		lt = dist2(p[0], p[3]); l2 = dist2(p[1], p[2]); if (l2 > lt) lt = l2;
+	}
 	mf = mface_get(a, b, c, d, bm, key, piece);
 	row = (int)(a->l * 32.0);
 	if (row < 0) row = 0; else if (row > 31) row = 31;
@@ -803,10 +808,25 @@ static void prebake_model(int model)
 	if (model >= 0) draw_polygon_model_ex(&cam, model, v3(0, 0, 10), &id, 1.0, &em);
 }
 
+/* a sphere wholly behind the near plane or outside a side of the view (with the window margin) */
+static int sphere_outside(vec3 c, double r)
+{
+	const double m = 4.0;
+	double kl = cam.cx - (cam.vx - m), kr = (cam.vx + cam.vw + m) - cam.cx, kt = cam.cy - (cam.vy - m), kb = (cam.vy + cam.vh + m) - cam.cy;
+	if (c.z + r < NEAR_Z) return 1;
+	if (c.x * cam.sx + kl * c.z < -r * sqrt(cam.sx * cam.sx + kl * kl)) return 1;
+	if (-c.x * cam.sx + kr * c.z < -r * sqrt(cam.sx * cam.sx + kr * kr)) return 1;
+	if (kt * c.z - c.y * cam.sy < -r * sqrt(cam.sy * cam.sy + kt * kt)) return 1;
+	if (c.y * cam.sy + kb * c.z < -r * sqrt(cam.sy * cam.sy + kb * kb)) return 1;
+	return 0;
+}
+
 static void draw_model_x(int model, vec3 pos, const mat3 *orient, double light)
 {
 	model_emitter em;
 	mctx_n mc;
+	if (model < 0 || model >= Pig.n_polymodels) return;
+	if (sphere_outside(sw_to_view(&cam, pos), Pig.models[model].rad)) { Nrs.culled++; return; }
 	mc.light = light;
 	em.flat = m_flat; em.tmap = m_tmap; em.ctx = &mc; em.all = 0;
 	draw_polygon_model_ex(&cam, model, pos, orient, light, &em);
@@ -1305,6 +1325,7 @@ void nr_frame(qscene *sc, const qendseq_opts *eo, const nr_opts *o)
 	O = o;
 	memset(&Nrs, 0, sizeof(Nrs));
 	endseq_view(&ev, eo);
+	Skip_obj = ev.state != EL_LOOKBACK ? ev.viewer : NULL;	/* lookback: the camera sits ahead of the ship, facing it */
 	anim_time = endseq_time();
 	nvd_begin_frame();
 	pstart();

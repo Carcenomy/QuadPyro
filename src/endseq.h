@@ -22,6 +22,7 @@ typedef struct {
 	int viewer_seg;
 	const qobj *player;
 	const qobj *ext_expl;		/* the mine blast, or NULL */
+	const qobj *viewer;	/* the object the camera rides (the player in the tunnel) */
 } qendview;
 void endseq_view(qendview *ev, const qendseq_opts *eo);
 int endseq_state(void);

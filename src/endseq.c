@@ -494,6 +494,7 @@ void endseq_view(qendview *ev, const qendseq_opts *eo)
 		ev->view = mmul(&v->orient, &head);
 	}
 	ev->viewer_seg = v->segnum;
+	ev->viewer = v;
 	ev->player = &Objects[E.player];
 	ev->ext_expl = E.ext_expl_playing ? &E.external_explosion : NULL;
 }
