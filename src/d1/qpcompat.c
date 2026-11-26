@@ -102,3 +102,14 @@ unsigned _dos_findclose(struct find_t *f)
 	f->qp_handle = NULL;
 	return 0;
 }
+
+/* ---- DIV0 (DIV0.ASM): Descent calls div0_init(DM_ERROR) and registers no callback or saturation
+   entries, so in the shipped game a divide fault uninstalled the handler and re-ran the divide, which
+   then crashed. A divide fault under Windows crashes the same way (our crash handler still closes the
+   NV1). No saturation is emulated because none ever happened. ---- */
+int div0_num_handled_by_cblist, div0_num_handled_by_satlist, div0_num_saturated;
+int div0_init(int mode) { (void)mode; return 1; }
+void div0_close(void) { }
+void div0_set_mode(int mode) { (void)mode; }
+int div0_set_handler(void *div_addr, void *handler_addr) { (void)div_addr; (void)handler_addr; return 1; }
+int div0_set_saturate(void *div_addr) { (void)div_addr; return 1; }

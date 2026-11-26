@@ -29,6 +29,9 @@ DIRS = ['MISC', 'FIX', 'CFILE', '2D', 'BIOS', 'IFF', 'DIV', 'MEM', 'VECMAT', '3D
 # replaced wholesale, not compiled: BIOS -> our Win32/DirectInput platform layer (same API);
 # 3D and TEXMAP -> the QuadPyro renderer (their headers stay, the game includes them)
 REPLACED = ['BIOS', '3D', 'TEXMAP']
+# asm in kept dirs that is handled: FIX, VECMAT by tools/d1math.py (original code, renamed, wrapped);
+# DIV0 by the stubs in src/d1/qpcompat.c (the game ran it in crash-on-fault mode)
+HANDLED_ASM = ['fix', 'vecmat', 'div0']
 DEFS = ['/DNETWORK', '/DRELEASE', '/DNDEBUG']	# Parallax's MAIN makefile flags
 CFLAGS = ['/nologo', '/c', '/W3', '/Zp1', '/J', '/O2', '/FIqpcompat.h'] + DEFS
 COMPAT = os.path.join(ROOT, 'src', 'd1')
@@ -199,16 +202,32 @@ def compile_all(env):
                 p = subprocess.run(cmd, cwd=sd, env=env, capture_output=True, text=True, errors='replace')
                 results.append((d, n, 'c', p.returncode, p.stdout + p.stderr))
             elif a:
-                results.append((d, n, 'asm' if d not in REPLACED else 'replaced', None, ''))
+                results.append((d, n, 'replaced' if d in REPLACED else 'handled' if n in HANDLED_ASM else 'asm', None, ''))
             else:
                 results.append((d, n, 'missing', None, ''))
     return results
+
+
+def build_ours(env):
+    """the maths (Parallax's FIX.ASM / VECMAT.ASM unchanged but renamed, register wrappers, inline
+    routines: tools/d1math.py, verified bit-exact by tools/mathtest.py) and our compat runtime"""
+    import d1math
+    gen = os.path.join(OBJ, 'OURS')
+    objs, wc, _ = d1math.build(SRC, gen, env, os.path.join(CODE, 'toolchains', 'jwasm', 'JWasm.exe'))
+    res = [('OURS', os.path.basename(o), 'asm-built', 0, '') for o in objs]
+    for c in [wc, os.path.join(COMPAT, 'd1inline.c'), os.path.join(COMPAT, 'qpcompat.c')]:
+        n = os.path.splitext(os.path.basename(c))[0]
+        p = subprocess.run([env['QP_CL'], '/nologo', '/c', '/W3', '/O2', '/Fo' + os.path.join(gen, n + '.obj'), c],
+                           cwd=gen, env=env, capture_output=True, text=True, errors='replace')
+        res.append(('OURS', n, 'c', p.returncode, p.stdout + p.stderr))
+    return res
 
 
 def main():
     prepare('--keep' in sys.argv)
     env = vc6_env()
     res = compile_all(env)
+    res += build_ours(env)
     with open(LOG, 'w') as f:
         for d, n, kind, rc, out in res:
             f.write('== %s/%s %s rc=%s' % (d, n, kind, rc) + LF + out.strip() + LF)

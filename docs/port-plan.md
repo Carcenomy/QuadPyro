@@ -15,10 +15,17 @@ ran on 486s; rendering was always the cost).
   explicit `pack(4)` blocks.
 - **char signedness:** Watcom's plain `char` is unsigned (its -j makes it signed); VC6's is signed.
   Build Parallax code with `/J`.
-- **Fixed-point maths:** FIX.H (10) and VECMAT.H (46) are Watcom `#pragma aux` inline asm, plus
-  FIX.ASM, VECMAT.ASM, DIV. Transliterate instruction for instruction to VC6 `__asm` so rounding
-  (imul/shrd, idiv truncation, the sqrt and sin/cos/acos table code) is bit-identical. D1X's C
-  versions are a cross-check only.
+- **Fixed-point maths (done 2026-11-26, bit-exact):** FIX.ASM and VECMAT.ASM are not rewritten:
+  Parallax's own files are assembled by JWasm with only their exported names renamed X -> _wc_X
+  (tools/d1math.py), and generated naked wrappers load the registers exactly as each `#pragma aux`
+  says. The five pragma-bodied inlines (fixmul, fixdiv, fixmuldiv, vm_vec_make, vm_angvec_make) are
+  in src/d1/d1inline.c, the same instructions. `tools/mathtest.py` builds src/d1/mathtest.c twice
+  (Open Watcom 2 against untouched refs headers and asm, and VC6 against the port) and diffs every
+  result: 150,000 iterations, 9,249,447 lines, identical. vm_vec_avg4 and vm_vector_2_matrix_norm
+  are assembled out in the original (AVG4_ENABLED = V2MN_ENABLED = 0) and stay out.
+- **Divide faults:** INFERNO.C calls `div0_init(DM_ERROR)` and nothing registers a callback or
+  saturation entry, so in the shipped game a divide fault crashed. The port does the same: DIV0 is
+  stubbed in qpcompat.c and fixdiv is a plain idiv. Nothing is saturated because nothing ever was.
 - **Random numbers:** gameplay calls `rand()` 80+ times (AI 32, fireball 31, laser 14...).
   Watcom's is the ANSI C example LCG: `seed = seed * 1103515245 + 12345; return (seed >> 16) & 0x7fff`,
   default seed 1, RAND_MAX 32767 (verified 2026-11-26: Open Watcom 2 clib, 12 values from seed 1 and
@@ -34,7 +41,8 @@ ran on 486s; rendering was always the cost).
 | Parallax | Ours |
 |---|---|
 | MAIN (game; not EDITOR, MED*, K* editor files, network/modem/serial/IPX) | compiled as is; net/modem stubbed |
-| LIB/FIX, VECMAT, DIV asm | VC6 `__asm` transliteration |
+| LIB/FIX, VECMAT asm | Parallax's asm unchanged (renamed), register wrappers; verified bit-exact |
+| DIV asm | stubbed (the game ran it in crash-on-fault mode) |
 | BIOS (key, mouse, joy, timer, DPMI) | Win32 platform layer, same API; input via DirectInput (DX5) |
 | CFILE, HOGFILE, PIGGY, BM, GAMEMINE/GAMESAVE | Parallax's, compiled (exact data load) |
 | 3D + TEXMAP + RENDER.C drawing | QuadPyro NV1 renderer, reading Parallax's Segments/Objects/Vertices (fix -> double at the boundary) |
