@@ -41,7 +41,7 @@ static void shot_parse(const char *s);
 void qp_overlay(void);	/* qpover.c */
 extern int qp_over_on, qp_over_nosend, qp_over_opaque, qp_spr_off, qp_obj_on;
 void qp_face_set_level_slack(double f);
-extern int qp_face_curves, qp_obj_fast, qp_face_fastgrid, qp_face_prof;
+extern int qp_face_curves, qp_obj_fast, qp_face_fastgrid, qp_face_prof, qp_interp_c;
 void qp_face_set_curve_deg(double d);
 void qp_face_set_depth_ratio(double r);
 
@@ -124,7 +124,8 @@ static void nv_open(void)
 	if (FindArg("-nvflatwalls")) qp_face_curves = 0;	/* no curved mine sides */
 	if (FindArg("-nvobjslow")) qp_obj_fast = 0;
 	if (FindArg("-nvslowgrid")) qp_face_fastgrid = 0;
-	if (FindArg("-nvfaceprof")) qp_face_prof = 1;	/* stage timings of the wall path (timedemo line) */	/* flat walls' grids evaluated point by point */	/* robots through the walls' full path */
+	if (FindArg("-nvfaceprof")) qp_face_prof = 1;
+	if (FindArg("-nvinterpasm")) qp_interp_c = 0;	/* Parallax's asm model interpreter (qpinterp.c: the C one) */	/* stage timings of the wall path (timedemo line) */	/* flat walls' grids evaluated point by point */	/* robots through the walls' full path */
 	if ((t = FindArg("-nvcurvedeg")) != 0 && Args[t + 1]) qp_face_set_curve_deg(atof(Args[t + 1]));
 	if ((t = FindArg("-nvshot")) != 0 && Args[t + 1]) shot_parse(Args[t + 1]);
 	if (FindArg("-nvflat")) qp_face_on = 0;	/* faces through Parallax's clipper as flat fans (stage 1) */

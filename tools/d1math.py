@@ -37,6 +37,11 @@ SAVED = ['ebx', 'esi', 'edi', 'ebp']	# VC6 callee-saved
 DISABLED = ['vm_vec_avg4', 'vm_vector_2_matrix_norm']
 # wrappers written by hand below (function pointers cross the boundary)
 SPECIAL = ['g3_set_special_render']
+# routines replaced by C (src/d1/qpinterp.c): their wrappers get these names instead, so the C version
+# takes the Parallax name and can still call the original (-nvinterpasm)
+C_OVERRIDE = {'g3_draw_polygon_model': 'qp_asm_draw_polygon_model', 'g3_set_interp_points': 'qp_asm_set_interp_points'}
+# asm data the C side reads: a public label added before the definition (the asm is unchanged)
+DATA_LABELS = {'3D/GLOBVARS.ASM': [('View_matrix', 'vms_matrix')]}
 # Watcom C functions the 3D asm calls: name_ -> (VC6 C function, register argument count).
 # Watcom's default convention passes up to four in EAX, EDX, EBX, ECX; none of these takes more.
 OUTWARD = {
@@ -100,6 +105,10 @@ def rename_asm(src, mods, names):
                 if used and inc:
                     at = inc[-1].end()
                     s = s[:at] + ''.join('\texterndef\t%s:near%s' % (u, nl) for u in used) + s[at:]
+            for var, typ in DATA_LABELS.get(f, []):
+                rx_def = re.compile(r'^' + re.escape(var) + r'\s+' + re.escape(typ) + r'\b', re.M)
+                assert len(rx_def.findall(s)) == 1, (f, var)
+                s = rx_def.sub(lambda m: '\tpublic\t_qp_%s%s_qp_%s\tlabel\tbyte%s%s' % (var, nl, var, nl, m.group(0)), s)
             open(p, 'w', encoding='latin-1', newline='').write(';qp: renamed' + nl + s)
 
 
@@ -205,7 +214,7 @@ def wrappers(prag, mods, have):
         if sym in skip or name in skip:
             continue
         lines.append('/* %s: parm %s value %s -> %s */' % (name, ' '.join('[%s]' % r for r in regs), val, sym))
-        lines.append('__declspec(naked) void %s(void)' % name)
+        lines.append('__declspec(naked) void %s(void)' % C_OVERRIDE.get(name, name))
         lines.append('{')
         lines.append('\t__asm {')
         for r in SAVED:
