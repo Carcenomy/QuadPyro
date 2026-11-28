@@ -145,12 +145,15 @@ static fface *face_get(int slot, int nv, const g3s_uvl *uv, int tmap1, int tmap2
 
 /* ---- view ---- */
 typedef struct { double x, y, z; } v3;
+static void project(const v3 *p, float *o);
 static double cw2, ch2, scx, scy, offx, offy;	/* canvas half sizes (px), canvas -> 640x480 */
-static int clip_set, cx0, cy0, cx1, cy1;
+static int clip_set, dcl[4];	/* the device clip (cached) */
+static int cx0, cy0, cx1, cy1;	/* the current window on screen (px, exclusive) */
 #define NEAR_Z (1.0 / 16)
 #define MAX_DEPTH 6
 #define MAX_FORCE_DEPTH 10
-#define DENSITY 0.5	/* texels per screen pixel along each axis: Descent's 320x200 detail at 640x480 */
+static double DENSITY = 0.5;	/* -nvdensity D: texels per screen pixel along each axis (0.5: Descent's 320x200 detail at 640x480) */
+void qp_face_set_density(double d) { if (d > 0.05) DENSITY = d; }
 static double depth_ratio = 1.5;	/* -nvdepth R */
 #define GROW 0.5
 #define FLAT_PX 0.4
@@ -159,9 +162,9 @@ void qp_face_set_depth_ratio(double r) { if (r > 1.0) depth_ratio = r; }
 /* the current clip on the device (cached; the device's clip resets every frame) */
 static void set_clip(int x0, int y0, int x1, int y1)
 {
-	if (clip_set && x0 == cx0 && y0 == cy0 && x1 == cx1 && y1 == cy1) return;
+	if (clip_set && x0 == dcl[0] && y0 == dcl[1] && x1 == dcl[2] && y1 == dcl[3]) return;
 	nvd_clip(x0, y0, x1, y1);
-	cx0 = x0; cy0 = y0; cx1 = x1; cy1 = y1; clip_set = 1;
+	dcl[0] = x0; dcl[1] = y0; dcl[2] = x1; dcl[3] = y1; clip_set = 1;
 }
 
 /* where the current canvas lands on the game screen (320x200 px): a canvas inside the screen buffer
@@ -180,7 +183,7 @@ void qp_canvas_origin(int *ox, int *oy)
 /* canvas -> 640x480 mapping for the current canvas; clip to the canvas rectangle in canvas px
    (inclusive), or the whole canvas when l > r */
 static double wl, wt, wr, wb;	/* window in canvas px, edges (exclusive right / bottom) */
-static int clear_left, cleared_frame = -1;
+static int clear_left, cleared_frame = -1, clear_req, clr[4];
 static void view_setup(int l, int t, int r, int bt)
 {
 	grs_bitmap *b = &grd_curcanv->cv_bitmap;
@@ -198,15 +201,9 @@ static void view_setup(int l, int t, int r, int bt)
 	}
 	scx = nvd_width() / sw; scy = nvd_height() / sh;
 	offx = ox; offy = oy;
-	if (clear_left > 0 && cleared_frame != nv_frame) {	/* until the 2D overlay: black outside the new 3D window */
-		int X0 = rnd(ox * scx), Y0 = rnd(oy * scy);
-		int X1 = rnd((ox + b->bm_w) * scx), Y1 = rnd((oy + b->bm_h) * scy), W = nvd_width(), H = nvd_height();
-		cleared_frame = nv_frame; clear_left--;
-		set_clip(0, 0, W, H);
-		nvd_rect(0, 0, W, Y0, 0);
-		nvd_rect(0, Y1, W, H, 0);
-		nvd_rect(0, Y0, X0, Y1, 0);
-		nvd_rect(X1, Y0, W, Y1, 0);
+	if (clear_left > 0 && cleared_frame != nv_frame) {	/* until the 2D overlay: black outside the new 3D window (at the flush) */
+		clr[0] = rnd(ox * scx); clr[1] = rnd(oy * scy); clr[2] = rnd((ox + b->bm_w) * scx); clr[3] = rnd((oy + b->bm_h) * scy);
+		cleared_frame = nv_frame; clear_left--; clear_req = 1;
 	}
 	if (l > r || t > bt) { l = 0; t = 0; r = b->bm_w - 1; bt = b->bm_h - 1; }
 	if (l < 0) l = 0;
@@ -214,11 +211,138 @@ static void view_setup(int l, int t, int r, int bt)
 	if (r > b->bm_w - 1) r = b->bm_w - 1;
 	if (bt > b->bm_h - 1) bt = b->bm_h - 1;
 	wl = l; wt = t; wr = r + 1; wb = bt + 1;
-	set_clip(rnd((ox + wl) * scx), rnd((oy + wt) * scy), rnd((ox + wr) * scx), rnd((oy + wb) * scy));
+	cx0 = rnd((ox + wl) * scx); cy0 = rnd((oy + wt) * scy); cx1 = rnd((ox + wr) * scx); cy1 = rnd((oy + wb) * scy);
+	if (cx0 < 0) cx0 = 0;
+	if (cy0 < 0) cy0 = 0;
+	if (cx1 > nvd_width()) cx1 = nvd_width();
+	if (cy1 > nvd_height()) cy1 = nvd_height();
 }
 void qp_face_newframe(void) { clip_set = 0; }
+
+/* ======== the recorded frame ========
+   Faces and Parallax-clipped polygons (objects, through qpnv.c) are recorded in Parallax's order.
+   At the flip (qp_face_flush) the faces are cut into patches nearest first, against a coarse map of
+   the screen already covered by opaque faces drawn after them (painter's order: what comes later is
+   on top), so pieces wholly hidden are never sent and pieces partly hidden are clipped to what
+   shows; then everything is sent in Parallax's order. The picture is the same. */
+typedef struct {
+	v3 c[4];
+	double K[4];
+	const fface *f;
+	double cw2, ch2, offx, offy, scx, scy, wl, wt, wr, wb;
+	int clip[4];
+	int leaf0, nleaf;
+} rface;
+typedef struct { float p[3][2]; unsigned col; int clip[4]; } rtri;
+typedef struct { nvtexref ref; float p[9][2]; int n, alpha; int clip[4]; } rleaf;
+#define MAXREC 4096
+#define MAXFACE 1024
+#define MAXTRI 4096
+#define MAXLEAF 4096
+#define ARENA (128 * 1024)
+static struct { int kind, i; } Rec[MAXREC];	/* kind 0 face, 1 triangle */
+static rface RF[MAXFACE];
+static rtri RT[MAXTRI];
+static rleaf RL[MAXLEAF];
+static u16 Arena[ARENA];
+static int nrec, nrf, nrt, nrl, narena;
+static int tri_clip[4];
+int qp_face_occ;	/* -nvocc: record the frame and drop pieces covered by faces drawn later (Wub: ~3% fewer texels,
+			   and sending everything at the end loses the fill / CPU overlap); 0: draw as Parallax hands faces over */
+long qp_face_hidden, qp_face_hidden_faces;	/* whole run: pieces / whole faces not sent (covered) */
+double qp_face_clipped_px;	/* whole run: bounding area removed by clipping pieces to what shows */
+void qp_face_flush(void);
+
 /* qpnv.c draws Parallax-clipped polygons (objects) in the whole canvas */
-void qp_face_canvas_clip(void) { view_setup(1, 1, 0, 0); }
+void qp_face_canvas_clip(void)
+{
+	view_setup(1, 1, 0, 0);
+	tri_clip[0] = cx0; tri_clip[1] = cy0; tri_clip[2] = cx1; tri_clip[3] = cy1;
+}
+void qp_face_tri(const float (*p)[2], unsigned col)
+{
+	rtri *t;
+	if (!qp_face_occ) { set_clip(tri_clip[0], tri_clip[1], tri_clip[2], tri_clip[3]); nvd_tri(p, col); return; }
+	if (nrt >= MAXTRI || nrec >= MAXREC) qp_face_flush();
+	t = &RT[nrt];
+	memcpy(t->p, p, sizeof(t->p)); t->col = col; memcpy(t->clip, tri_clip, sizeof(t->clip));
+	Rec[nrec].kind = 1; Rec[nrec].i = nrt++; nrec++;
+}
+
+/* ---- coverage: 8x8-pixel blocks of the 640x480 frame, a bit per block ---- */
+#define CB 8
+#define CW (640 / CB)
+#define CH (480 / CB)
+static unsigned Cov[CH][(CW + 31) / 32];
+static int covered(int bx, int by) { return (Cov[by][bx >> 5] >> (bx & 31)) & 1; }
+/* blocks touching [x0,x1) x [y0,y1) (screen px, within the frame): all covered -> 0; else 1 and the
+   bounding box of the uncovered ones (in px) */
+static int uncovered_box(int x0, int y0, int x1, int y1, int *o)
+{
+	int bx0 = x0 / CB, by0 = y0 / CB, bx1 = (x1 - 1) / CB, by1 = (y1 - 1) / CB, bx, by, ux0 = CW, uy0 = CH, ux1 = -1, uy1 = -1;
+	if (x1 <= x0 || y1 <= y0) return 0;
+	for (by = by0; by <= by1; by++)
+		for (bx = bx0; bx <= bx1; bx++)
+			if (!covered(bx, by)) {
+				if (bx < ux0) ux0 = bx;
+				if (bx > ux1) ux1 = bx;
+				if (by < uy0) uy0 = by;
+				if (by > uy1) uy1 = by;
+			}
+	if (ux1 < 0) return 0;
+	o[0] = ux0 * CB; o[1] = uy0 * CB; o[2] = (ux1 + 1) * CB; o[3] = (uy1 + 1) * CB;
+	if (o[0] < x0) o[0] = x0;
+	if (o[1] < y0) o[1] = y0;
+	if (o[2] > x1) o[2] = x1;
+	if (o[3] > y1) o[3] = y1;
+	return 1;
+}
+/* x range of a convex polygon on row y; 0 if the row misses it */
+static int span_at(const float (*q)[2], int n, double y, double *l, double *r)
+{
+	int k, hit = 0;
+	*l = 1e9; *r = -1e9;
+	for (k = 0; k < n; k++) {
+		const float *a = q[k], *b = q[(k + 1) % n];
+		double ya = a[1], yb = b[1], x;
+		if ((y < ya && y < yb) || (y > ya && y > yb)) continue;
+		x = ya == yb ? a[0] : a[0] + (b[0] - a[0]) * (y - ya) / (yb - ya);
+		if (ya == yb) { if (b[0] < *l) *l = b[0]; if (b[0] > *r) *r = b[0]; }
+		if (x < *l) *l = x;
+		if (x > *r) *r = x;
+		hit = 1;
+	}
+	return hit;
+}
+/* mark the blocks wholly inside the face (clipped to the near plane) and inside its clip rectangle */
+static void cover_face(const rface *rf)
+{
+	v3 in[8], out[8];
+	float q[8][2];
+	int n = 4, m = 0, k, by, bx;
+	for (k = 0; k < 4; k++) in[k] = rf->c[k];
+	for (k = 0; k < n; k++) {	/* Sutherland-Hodgman against z >= NEAR_Z */
+		const v3 *a = &in[k], *b = &in[(k + 1) % n];
+		int ia = a->z >= NEAR_Z, ib = b->z >= NEAR_Z;
+		if (ia) out[m++] = *a;
+		if (ia != ib) {
+			double t = (NEAR_Z - a->z) / (b->z - a->z);
+			out[m].x = a->x + (b->x - a->x) * t; out[m].y = a->y + (b->y - a->y) * t; out[m].z = NEAR_Z; m++;
+		}
+	}
+	if (m < 3) return;
+	for (k = 0; k < m; k++) project(&out[k], q[k]);
+	for (by = rf->clip[1] / CB; by < CH && by * CB < rf->clip[3]; by++) {
+		double ya = by * CB, yb = ya + CB, l0, r0, l1, r1, L, R;
+		if (ya < rf->clip[1] || yb > rf->clip[3]) continue;
+		if (!span_at((const float (*)[2])q, m, ya, &l0, &r0) || !span_at((const float (*)[2])q, m, yb, &l1, &r1)) continue;
+		L = l0 > l1 ? l0 : l1; R = r0 < r1 ? r0 : r1;	/* convex: the band's inner span is at its ends */
+		if (L < rf->clip[0]) L = rf->clip[0];
+		if (R > rf->clip[2]) R = rf->clip[2];
+		for (bx = (int)ceil(L / CB); (bx + 1) * CB <= R && bx < CW; bx++)
+			if (bx >= 0) Cov[by][bx >> 5] |= 1u << (bx & 31);
+	}
+}
 
 /* outside the window (canvas px, 1 px margin) in view space: x_canvas = cw2 + x cw2 / z, y_canvas = ch2 - y ch2 / z */
 static int outcode(const v3 *p)
@@ -252,7 +376,7 @@ static int near_bilinear(const float *m, const float *a, const float *b, double 
 	double dx = 2.0 * m[0] - a[0] - b[0], dy = 2.0 * m[1] - a[1] - b[1];
 	return dx * dx + dy * dy <= 4.0 * lim * lim;
 }
-static double level_slack = 1.0;	/* -nvlevel F: take the next level down while it keeps >= want * F texels */
+static double level_slack = 0.71;	/* nearest level (Wub 20261128-163230: 1.0 = 19.1 fps, 0.71 = 21.7 fps) */	/* -nvlevel F: take the next level down while it keeps >= want * F texels */
 void qp_face_set_level_slack(double f) { level_slack = f; }
 static int pick_level(int n, double want)
 {
@@ -322,9 +446,13 @@ static void tiny_ref(double s0, double s1, double t0, double t1, nvtexref *r)
 		}
 	}
 	memset(r, 0, sizeof(*r));
-	r->p = tiny; r->pitch = TW; r->w = TW; r->h = TH; r->copy = 1;
+	if (narena + TW * TH > ARENA) { r->w = 0; return; }	/* full: the piece is dropped */
+	memcpy(Arena + narena, tiny, TW * TH * sizeof(u16));
+	r->p = Arena + narena; r->pitch = TW; r->w = TW; r->h = TH; r->copy = 1;
+	narena += TW * TH;
 }
 
+static int lclip[4];	/* the leaf being emitted: its clip (the part of the window it may show in) */
 static void submit(const nvtexref *ref, const float (*p)[2], int n, int alpha)
 {
 	float x0 = p[0][0], x1 = p[0][0], y0 = p[0][1], y1 = p[0][1];
@@ -336,10 +464,37 @@ static void submit(const nvtexref *ref, const float (*p)[2], int n, int alpha)
 		if (p[k][1] > y1) y1 = p[k][1];
 	}
 	qp_face_bbox += (double)(x1 - x0) * (y1 - y0);
-	if (!qp_face_nosubmit) nvd_patch(ref, p, n, alpha);
+	if (qp_face_nosubmit || ref->w <= 0) return;
+	if (!qp_face_occ) { set_clip(lclip[0], lclip[1], lclip[2], lclip[3]); nvd_patch(ref, p, n, alpha); return; }
+	if (nrl >= MAXLEAF) return;
+	{
+		rleaf *L = &RL[nrl++];
+		L->ref = *ref; memcpy(L->p, p, n * 2 * sizeof(float)); L->n = n; L->alpha = alpha; memcpy(L->clip, lclip, sizeof(L->clip));
+	}
 }
 
 static double ratio(double a, double b) { return a > b ? a / b : b / a; }
+static double split_waste = 3000.0;	/* -nvwaste PX: bounding-box px a split must save (0: no box splits) */
+void qp_face_set_waste(double px) { split_waste = px > 0 ? px : 1e18; }
+long qp_face_boxsplits;
+/* bounding box (clipped to cl) of grid points k0..k1-1; rows: bit mask of rows (k % 3) taken, 1 = all */
+static double box_area(const float (*p)[2], int k0, int k1, int rows, const int *cl)
+{
+	double x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+	int k;
+	for (k = k0; k < k1; k++) {
+		if (rows != 1 && !((rows >> (k % 3)) & 1)) continue;
+		if (p[k][0] < x0) x0 = p[k][0];
+		if (p[k][0] > x1) x1 = p[k][0];
+		if (p[k][1] < y0) y0 = p[k][1];
+		if (p[k][1] > y1) y1 = p[k][1];
+	}
+	if (x0 < cl[0]) x0 = cl[0];
+	if (y0 < cl[1]) y0 = cl[1];
+	if (x1 > cl[2]) x1 = cl[2];
+	if (y1 > cl[3]) y1 = cl[3];
+	return x1 > x0 && y1 > y0 ? (x1 - x0) * (y1 - y0) : 0;
+}
 
 /* c: the piece's 4 view-space corners, 0 (s0,t0) 1 (s1,t0) 2 (s1,t1) 3 (s0,t1). The face is planar, so
    the piece lies inside its corners' hull (culling on corners is exact), depth is linear along each
@@ -379,22 +534,42 @@ static void emit(const v3 *c, double s0, double s1, double t0, double t1, int de
 		if (bad) {
 			if (depth >= MAX_FORCE_DEPTH) { qp_face_dropped++; return; }
 			split_s = split_t = 1;
-		} else if (depth < MAX_DEPTH && (ns >= 8 || nt >= 8)) {	/* mostly outside the window: trim */
+		} else {	/* what of it can show: inside the window and not covered by faces drawn after it */
 			double x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9, ix, iy;
+			int bx0, by0, bx1, by1, ub[4];
 			for (k = 0; k < 9; k++) {
 				if (p[k][0] < x0) x0 = p[k][0];
 				if (p[k][0] > x1) x1 = p[k][0];
 				if (p[k][1] < y0) y0 = p[k][1];
 				if (p[k][1] > y1) y1 = p[k][1];
 			}
-			ix = (x1 < cx1 ? x1 : cx1) - (x0 > cx0 ? x0 : cx0);
-			iy = (y1 < cy1 ? y1 : cy1) - (y0 > cy0 ? y0 : cy0);
-			if (ix < 0) ix = 0;
-			if (iy < 0) iy = 0;
-			if ((x1 - x0) * (y1 - y0) > 2.0 * ix * iy + 64.0) {
+			bx0 = (int)floor(x0 - GROW - 1); by0 = (int)floor(y0 - GROW - 1); bx1 = (int)ceil(x1 + GROW + 1); by1 = (int)ceil(y1 + GROW + 1);
+			if (bx0 < cx0) bx0 = cx0;
+			if (by0 < cy0) by0 = cy0;
+			if (bx1 > cx1) bx1 = cx1;
+			if (by1 > cy1) by1 = cy1;
+			if (bx1 <= bx0 || by1 <= by0) { qp_face_culled++; return; }
+			if (!uncovered_box(bx0, by0, bx1, by1, ub)) { qp_face_hidden++; return; }
+			qp_face_clipped_px += (double)(bx1 - bx0) * (by1 - by0) - (double)(ub[2] - ub[0]) * (ub[3] - ub[1]);
+			lclip[0] = ub[0]; lclip[1] = ub[1]; lclip[2] = ub[2]; lclip[3] = ub[3];
+			ix = ub[2] - ub[0]; iy = ub[3] - ub[1];
+			if (depth < MAX_DEPTH && (ns >= 8 || nt >= 8) && (x1 - x0) * (y1 - y0) > 2.0 * ix * iy + 64.0) {	/* mostly hidden or outside: trim */
 				double es = len2d(p[0], p[6]) + len2d(p[2], p[8]), et = len2d(p[0], p[2]) + len2d(p[6], p[8]);
 				if ((es >= et && ns >= 8) || nt < 8) split_s = 1; else split_t = 1;
 				qp_face_trims++;
+			} else if (depth < MAX_DEPTH + 2 && (ns >= 8 || nt >= 8)) {
+				/* the NV1 fills a patch's bounding box (notes: fill tracks bounding extent): a trapezoid or
+				   a slanted piece wastes much of it. ~16.5 ns/px against 5-19 us per extra patch, so cut it
+				   where the two halves' boxes save enough */
+				double ab = ix * iy, at = 0.5 * fabs((p[6][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[2][0] - p[0][0]) * (p[6][1] - p[0][1]))
+					+ 0.5 * fabs((p[6][0] - p[8][0]) * (p[2][1] - p[8][1]) - (p[2][0] - p[8][0]) * (p[6][1] - p[8][1]));
+				if (ab - at > split_waste) {
+					double as = 1e18, a_t = 1e18;
+					if (ns >= 8) as = box_area(p, 0, 6, 1, ub) + box_area(p, 3, 9, 1, ub);	/* columns 0-1 | 1-2 */
+					if (nt >= 8) a_t = box_area(p, 0, 9, 0x3, ub) + box_area(p, 0, 9, 0x6, ub);	/* rows 0-1 | 1-2 */
+					if (as < a_t && ab - as > split_waste * 0.5) { split_s = 1; qp_face_boxsplits++; }
+					else if (a_t <= as && ab - a_t > split_waste * 0.5) { split_t = 1; qp_face_boxsplits++; }
+				}
 			}
 		}
 	}
@@ -491,9 +666,83 @@ int qp_face(int seg, int side, int slot, int nv, g3s_point **pl, const g3s_uvl *
 		K[k] = l * 32.0;	/* fade row (0..31) in 16.16 */
 		c[k].x = pl[j]->x / 65536.0; c[k].y = pl[j]->y / 65536.0; c[k].z = pl[j]->z / 65536.0;
 	}
-	F = f;
-	emit(c, 0, 1, 0, 1, 0);
+	if (!qp_face_occ) {	/* draw now (view_setup has set the window, clip and mapping) */
+		if (clear_req) {
+			int W = nvd_width(), H = nvd_height();
+			set_clip(0, 0, W, H);
+			nvd_rect(0, 0, W, clr[1], 0);
+			nvd_rect(0, clr[3], W, H, 0);
+			nvd_rect(0, clr[1], clr[0], clr[3], 0);
+			nvd_rect(clr[2], clr[1], W, clr[3], 0);
+			clear_req = 0;
+		}
+		F = f;
+		emit(c, 0, 1, 0, 1, 0);
+		qp_face_total++;
+		qp_face_cyc += nvd_rdtsc() - t0;
+		return 1;
+	}
+	{
+		rface *rf;
+		if (nrf >= MAXFACE || nrec >= MAXREC) qp_face_flush();
+		rf = &RF[nrf];
+		memcpy(rf->c, c, sizeof(c)); memcpy(rf->K, K, sizeof(K)); rf->f = f;
+		rf->cw2 = cw2; rf->ch2 = ch2; rf->offx = offx; rf->offy = offy; rf->scx = scx; rf->scy = scy;
+		rf->wl = wl; rf->wt = wt; rf->wr = wr; rf->wb = wb;
+		rf->clip[0] = cx0; rf->clip[1] = cy0; rf->clip[2] = cx1; rf->clip[3] = cy1;
+		Rec[nrec].kind = 0; Rec[nrec].i = nrf++; nrec++;
+	}
 	qp_face_total++;
 	qp_face_cyc += nvd_rdtsc() - t0;
 	return 1;
+}
+
+/* the frame: faces cut nearest first against what is already covered, then all sent in order */
+void qp_face_flush(void)
+{
+	int i, j;
+	double t0 = nvd_rdtsc();
+	narena = 0;
+	if (!qp_face_occ) return;
+	memset(Cov, 0, sizeof(Cov));
+	nrl = 0;
+	for (i = nrec - 1; i >= 0; i--) {
+		rface *rf;
+		if (Rec[i].kind != 0) continue;
+		rf = &RF[Rec[i].i];
+		cw2 = rf->cw2; ch2 = rf->ch2; offx = rf->offx; offy = rf->offy; scx = rf->scx; scy = rf->scy;
+		wl = rf->wl; wt = rf->wt; wr = rf->wr; wb = rf->wb;
+		cx0 = rf->clip[0]; cy0 = rf->clip[1]; cx1 = rf->clip[2]; cy1 = rf->clip[3];
+		memcpy(K, rf->K, sizeof(K)); F = rf->f;
+		rf->leaf0 = nrl;
+		emit(rf->c, 0, 1, 0, 1, 0);
+		rf->nleaf = nrl - rf->leaf0;
+		if (!rf->nleaf) qp_face_hidden_faces++;
+		if (qp_face_occ && !F->alpha) cover_face(rf);
+	}
+	if (clear_req) {
+		int W = nvd_width(), H = nvd_height();
+		set_clip(0, 0, W, H);
+		nvd_rect(0, 0, W, clr[1], 0);
+		nvd_rect(0, clr[3], W, H, 0);
+		nvd_rect(0, clr[1], clr[0], clr[3], 0);
+		nvd_rect(clr[2], clr[1], W, clr[3], 0);
+		clear_req = 0;
+	}
+	for (i = 0; i < nrec; i++) {
+		if (Rec[i].kind == 0) {
+			rface *rf = &RF[Rec[i].i];
+			for (j = rf->leaf0; j < rf->leaf0 + rf->nleaf; j++) {
+				rleaf *L = &RL[j];
+				set_clip(L->clip[0], L->clip[1], L->clip[2], L->clip[3]);
+				nvd_patch(&L->ref, (const float (*)[2])L->p, L->n, L->alpha);
+			}
+		} else {
+			rtri *t = &RT[Rec[i].i];
+			set_clip(t->clip[0], t->clip[1], t->clip[2], t->clip[3]);
+			nvd_tri((const float (*)[2])t->p, t->col);
+		}
+	}
+	nrec = nrf = nrt = nrl = narena = 0;
+	qp_face_cyc += nvd_rdtsc() - t0;
 }

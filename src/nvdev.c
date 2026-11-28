@@ -73,6 +73,7 @@ static void expand_lit(const nvtexref *t, u16 *d)
 /* =============================== SIM ================================ */
 static u16 *sim;
 
+double nvd_sim_px;	/* SIM: textured pixels written (true fill, overdraw included) */
 static void sim_tri(const double *x, const double *y, const double *u, const double *v, const nvtexref *t, int alpha, int solid)
 {
 	int minx, maxx, miny, maxy, px, py, k;
@@ -108,6 +109,7 @@ static void sim_tri(const double *x, const double *y, const double *u, const dou
 			c = t->p[iv * t->pitch + iu];
 			if (alpha && !(c & 0x8000)) continue;
 			sim[py * scr_w + px] = (u16)(c & 0x7fff);
+			nvd_sim_px++;
 		}
 }
 

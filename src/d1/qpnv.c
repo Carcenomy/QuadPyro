@@ -31,6 +31,11 @@ static int nv_up, nv_dump = -1;
 int nv_frame;	/* qpface.c logs it */
 extern int qp_face_on, qp_face_nosubmit;	/* qpface.c */
 void qp_face_canvas_clip(void);
+void qp_face_tri(const float (*p)[2], unsigned col);
+void qp_face_flush(void);
+extern int qp_face_occ;
+void qp_face_set_waste(double px);
+void qp_face_set_density(double d);
 void qp_face_set_level_slack(double f);
 void qp_face_set_depth_ratio(double r);
 
@@ -70,7 +75,10 @@ static void nv_open(void)
 	atexit(nv_close);
 	if ((t = FindArg("-nvdump")) != 0 && Args[t + 1]) nv_dump = atoi(Args[t + 1]);
 	if (FindArg("-nvflat")) qp_face_on = 0;	/* faces through Parallax's clipper as flat fans (stage 1) */
-	if (FindArg("-nvnosubmit")) qp_face_nosubmit = 1;	/* all face work, nothing sent: the CPU cost alone */
+	if (FindArg("-nvnosubmit")) qp_face_nosubmit = 1;
+	if (FindArg("-nvocc")) qp_face_occ = 1;	/* record the frame, drop pieces covered by later faces */
+	if ((t = FindArg("-nvdensity")) != 0 && Args[t + 1]) qp_face_set_density(atof(Args[t + 1]));	/* texels per screen px */
+	if ((t = FindArg("-nvwaste")) != 0 && Args[t + 1]) qp_face_set_waste(atof(Args[t + 1]));	/* box-split threshold (px) */	/* all face work, nothing sent: the CPU cost alone */
 	if ((t = FindArg("-nvlevel")) != 0 && Args[t + 1]) qp_face_set_level_slack(atof(Args[t + 1]));	/* rip level rule */
 	if ((t = FindArg("-nvdepth")) != 0 && Args[t + 1]) qp_face_set_depth_ratio(atof(Args[t + 1]));	/* far/near depth before a split */
 	nvd_begin_frame();
@@ -94,6 +102,7 @@ void qp_nv_frame(void)
 			exit(2);	/* atexit: NvClose */
 		}
 	}
+	qp_face_flush();	/* the recorded frame: occlusion, then everything in Parallax's order */
 	nvd_flip();
 	if (nv_frame == nv_dump) {
 		nvd_write_bmp("nvframe.bmp");
@@ -157,7 +166,7 @@ static void fan(grs_bitmap *bm, int n, g3s_point **v, int lit)
 	for (k = 1; k + 1 < n; k++) {
 		to_screen(v[k], tri[1]);
 		to_screen(v[k + 1], tri[2]);
-		nvd_tri((const float (*)[2])tri, (unsigned)(((r >> 1) << 10) | ((g >> 1) << 5) | (b >> 1)));
+		qp_face_tri((const float (*)[2])tri, (unsigned)(((r >> 1) << 10) | ((g >> 1) << 5) | (b >> 1)));
 	}
 }
 
@@ -181,7 +190,7 @@ void qp_nv_upoly(int n, int *vert)
 		for (k = 1; k + 1 < n; k++) {
 			to_screen(pp[k], tri[1]);
 			to_screen(pp[k + 1], tri[2]);
-			nvd_tri((const float (*)[2])tri, (unsigned)(((r >> 1) << 10) | ((g >> 1) << 5) | (b >> 1)));
+			qp_face_tri((const float (*)[2])tri, (unsigned)(((r >> 1) << 10) | ((g >> 1) << 5) | (b >> 1)));
 		}
 	}
 }
