@@ -42,6 +42,7 @@ extern struct { unsigned short index; } Textures[];	/* PIGGY.C: bitmap_index per
 int qp_face_on = 1;	/* -nvflat: 0 (faces go through Parallax's clipper to the flat fans) */
 int qp_face_nosubmit;	/* -nvnosubmit: all face work, nothing sent (CPU cost alone) */
 double qp_face_want, qp_face_cyc, qp_face_bbox;	/* texels asked for; CPU cycles in qp_face (incl. draw calls); unclipped patch bounding area */
+long qp_face_evicted;	/* whole run: texture copies replaced (cache full) */
 long qp_face_total, qp_face_built, qp_face_copied, qp_face_dropped, qp_face_trims, qp_face_tiny;	/* whole run */
 long qp_face_emits, qp_face_splits, qp_face_culled;
 
@@ -86,22 +87,31 @@ static void palette_check(void)
 #define TCN 512
 typedef struct {
 	unsigned key;
-	int tw, th, sh, alpha, nolight;
+	int tw, th, sh, alpha, nolight, used;	/* used: tc_frame when last asked for */
 	ubyte tex[64 * 64];
 } tcopy;
 static tcopy *TC;
+static int tc_frame;
+#define TC_PROBE 16
 static tcopy *tex_get(unsigned key, grs_bitmap *bm)
 {
 	unsigned h = (key * 2654435761u) >> 23;	/* 9 bits */
 	int k, y;
 	tcopy *t;
 	if (!TC) TC = (tcopy *)qp_alloc(TCN * sizeof(tcopy));
-	for (k = 0; k < 8; k++) {
+	for (k = 0; k < TC_PROBE; k++) {
 		t = &TC[(h + k) & (TCN - 1)];
-		if (t->key == key) return t;
+		if (t->key == key) { t->used = tc_frame; return t; }
 		if (!t->key) break;
 	}
-	if (k == 8) t = &TC[h & (TCN - 1)];	/* full run: replace the first (faces re-check their key every frame) */
+	if (k == TC_PROBE) {	/* full run: replace the one used longest ago (was: always the first, so two textures
+		   hashing alike evicted each other every frame once the table filled over a long level) */
+		tcopy *o = &TC[h & (TCN - 1)];
+		for (k = 1; k < TC_PROBE; k++) { t = &TC[(h + k) & (TCN - 1)]; if (t->used - o->used < 0) o = t; }
+		t = o;
+		qp_face_evicted++;
+	}
+	t->used = tc_frame;
 	if (bm->bm_flags & BM_FLAG_RLE) bm = rle_expand_texture(bm);
 	if (!bm->bm_data || bm->bm_w > 64 || bm->bm_h > 64 || bm->bm_w < 2 || bm->bm_h < 2 || (bm->bm_w & (bm->bm_w - 1)) || (bm->bm_h & (bm->bm_h - 1))) return NULL;
 	for (y = 0; y < bm->bm_h; y++) memcpy(t->tex + y * bm->bm_w, bm->bm_data + y * bm->bm_rowsize, bm->bm_w);
@@ -242,7 +252,7 @@ static void view_setup(int l, int t, int r, int bt)
 	if (cx1 > nvd_width()) cx1 = nvd_width();
 	if (cy1 > nvd_height()) cy1 = nvd_height();
 }
-void qp_face_newframe(void) { clip_set = 0; saw3d[2] = 0; }
+void qp_face_newframe(void) { clip_set = 0; saw3d[2] = 0; tc_frame++; }
 
 
 /* ======== the recorded frame ========
@@ -964,9 +974,57 @@ void qp_face_flush(void)
    walls' shared texture copies and the stepped uv form, at the walls' density; lit from the fade table
    while streaming. -nvobjflat: the flat-shaded fans as before. */
 int qp_obj_on = 1;
-long qp_obj_polys, qp_obj_patches, qp_obj_refused;
-double qp_obj_texels;
+long qp_obj_polys, qp_obj_patches, qp_obj_refused, qp_obj_q, qp_obj_b;
+double qp_obj_texels, qp_obj_cyc, qp_obj_sub_cyc, qp_obj_tx, qp_obj_fill;	/* robots: CPU (incl. draw calls), draw calls, texels, fill */
 static fface ObjF;
+
+/* Robot pieces are mostly small: project the 4 corners only and, when perspective moves no edge or
+   diagonal midpoint by more than FLAT_PX (a point at depth za..zb: off by L |zb - za| / (2 (za + zb))
+   on screen), send the 4-point patch at once, clipped to the 3D window. That is what emit() ends with
+   for such a piece, without its 9-point surface, the trims or a clip change per piece (Wub 194300:
+   ~120 us CPU a robot polygon). 0 = not taken (emit() does it). */
+int qp_obj_fast = 1;	/* -nvobjslow: 0 */
+long qp_obj_fast_n;
+static int obj_fast(const v3 *cv)
+{
+	float p[4][2], q[4][2];
+	double x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9, ls, lt, l;
+	int k, and_code = 0x1f;
+	nvtexref ref;
+	static const int E[6][2] = { { 0, 1 }, { 3, 2 }, { 0, 3 }, { 1, 2 }, { 0, 2 }, { 1, 3 } };
+	if (!qp_obj_fast) return 0;
+	for (k = 0; k < 4; k++) { int oc = outcode(&cv[k]); if (oc & 16) return 0; and_code &= oc; }
+	if (and_code) { qp_face_culled++; qp_face_emits++; return 1; }
+	for (k = 0; k < 4; k++) {
+		project(&cv[k], p[k]);
+		if (p[k][0] < -2000.0f || p[k][0] > 2000.0f || p[k][1] < -2000.0f || p[k][1] > 2000.0f) return 0;
+		if (p[k][0] < x0) x0 = p[k][0];
+		if (p[k][0] > x1) x1 = p[k][0];
+		if (p[k][1] < y0) y0 = p[k][1];
+		if (p[k][1] > y1) y1 = p[k][1];
+	}
+	for (k = 0; k < 6; k++) {
+		double za = cv[E[k][0]].z, zb = cv[E[k][1]].z;
+		if (len2d(p[E[k][0]], p[E[k][1]]) * fabs(zb - za) > FLAT_PX * 2.0 * (za + zb)) return 0;
+	}
+	if (x1 + GROW + 1 <= cx0 || x0 - GROW - 1 >= cx1 || y1 + GROW + 1 <= cy0 || y0 - GROW - 1 >= cy1) { qp_face_culled++; qp_face_emits++; return 1; }
+	ls = len2d(p[0], p[1]); l = len2d(p[3], p[2]); if (l > ls) ls = l;
+	lt = len2d(p[0], p[3]); l = len2d(p[1], p[2]); if (l > lt) lt = l;
+	{
+		double ws = ls * DENSITY, wt2 = lt * DENSITY;
+		qp_face_want += (ws < F->W ? ws : F->W) * (wt2 < F->H ? wt2 : F->H);
+	}
+	lit_ref(0, 1, 0, 1, pick_level(F->W, ls * DENSITY), pick_level(F->H, lt * DENSITY), &ref);
+	q[0][0] = p[0][0]; q[0][1] = p[0][1];	/* TL (s0,t0) */
+	q[1][0] = p[3][0]; q[1][1] = p[3][1];	/* BL (s0,t1) */
+	q[2][0] = p[1][0]; q[2][1] = p[1][1];	/* TR (s1,t0) */
+	q[3][0] = p[2][0]; q[3][1] = p[2][1];	/* BR (s1,t1) */
+	grow_points(q, 4, GROW);
+	lclip[0] = tri_clip[0]; lclip[1] = tri_clip[1]; lclip[2] = tri_clip[2]; lclip[3] = tri_clip[3];
+	submit(&ref, (const float (*)[2])q, 4, F->t->alpha);
+	qp_face_emits++; qp_obj_fast_n++;
+	return 1;
+}
 
 static void obj_piece(const g3s_point *a, const g3s_point *b, const g3s_point *c, const g3s_point *d)
 {
@@ -991,10 +1049,9 @@ static void obj_piece(const g3s_point *a, const g3s_point *b, const g3s_point *c
 	ObjF.W = pow2_at_least(su > lu ? su : lu, 4, 256);
 	ObjF.H = pow2_at_least(sv > lv ? sv : lv, 4, 256);
 	F = &ObjF;
-	set_flat_M(cv);
 	{
 		long e0 = qp_face_emits;
-		emit(cv, 0, 1, 0, 1, 0);
+		if (!obj_fast(cv)) { set_flat_M(cv); memcpy(lclip, tri_clip, sizeof(lclip)); emit(cv, 0, 1, 0, 1, 0); }
 		qp_obj_patches += qp_face_emits - e0;	/* pieces considered (splits included) */
 	}
 }
@@ -1006,6 +1063,9 @@ int qp_obj_poly(grs_bitmap *bm, int n, g3s_point **v)
 	int k;
 	if (!qp_obj_on || qp_face_occ || n < 3 || !bm) return 0;
 	t0 = nvd_rdtsc();
+	{
+	double s0 = Nvd.submit_cyc, x0 = Nvd.texels, f0 = Nvd.fillpx;
+	int q0 = Nvd.qpatches, b0 = Nvd.bpatches;
 	palette_check();
 	ObjF.t = tex_get((((unsigned)bm) >> 1 & 0x7fffffffu) | 1u, bm);	/* walls' keys all have bit 31 set */
 	if (!ObjF.t) { qp_obj_refused++; return 0; }
@@ -1015,7 +1075,11 @@ int qp_obj_poly(grs_bitmap *bm, int n, g3s_point **v)
 	for (k = 1; k + 2 < n; k += 2) obj_piece(v[0], v[k], v[k + 1], v[k + 2]);
 	if (k + 1 < n) obj_piece(v[0], v[k], v[k + 1], v[k + 1]);
 	qp_obj_polys++;
+	qp_obj_sub_cyc += Nvd.submit_cyc - s0; qp_obj_tx += Nvd.texels - x0; qp_obj_fill += Nvd.fillpx - f0;
+	qp_obj_q += Nvd.qpatches - q0; qp_obj_b += Nvd.bpatches - b0;
+	}
 	qp_face_cyc += nvd_rdtsc() - t0;
+	qp_obj_cyc += nvd_rdtsc() - t0;
 	return 1;
 }
 
