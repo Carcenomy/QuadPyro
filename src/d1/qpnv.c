@@ -37,6 +37,8 @@ void qp_face_flush(void);
 extern int qp_face_occ;
 void qp_face_set_waste(double px);
 void qp_face_set_density(double d);
+void qp_face_set_density_low(double d);
+double qp_face_density(void);
 static void shot_parse(const char *s);
 void qp_overlay(void);	/* qpover.c */
 extern int qp_over_on, qp_over_nosend, qp_over_opaque, qp_spr_off, qp_obj_on;
@@ -136,6 +138,7 @@ static void nv_open(void)
 	if (FindArg("-nvnosubmit")) qp_face_nosubmit = 1;
 	if (FindArg("-nvocc")) qp_face_occ = 1;	/* record the frame, drop pieces covered by later faces */
 	if ((t = FindArg("-nvdensity")) != 0 && Args[t + 1]) qp_face_set_density(atof(Args[t + 1]));	/* texels per screen px */
+	if ((t = FindArg("-nvdensitylow")) != 0 && Args[t + 1]) qp_face_set_density_low(atof(Args[t + 1]));	/* adaptive floor (0.35) */
 	if ((t = FindArg("-nvwaste")) != 0 && Args[t + 1]) qp_face_set_waste(atof(Args[t + 1]));	/* box-split threshold (px) */	/* all face work, nothing sent: the CPU cost alone */
 	if ((t = FindArg("-nvlevel")) != 0 && Args[t + 1]) qp_face_set_level_slack(atof(Args[t + 1]));	/* rip level rule */
 	if ((t = FindArg("-nvdepth")) != 0 && Args[t + 1]) qp_face_set_depth_ratio(atof(Args[t + 1]));	/* far/near depth before a split */
@@ -270,10 +273,10 @@ static void prof_frame(void)
 		c_face = qp_face_cyc - base_face; c_ov = qp_ov_cyc - base_ov; c_sub = qp_nv_submit_cyc - base_sub;
 		tex = qp_nv_texels - base_tex; fill = qp_nv_fill - base_fill; wait = qp_nv_wait_total - base_wait;
 		pq = qp_nv_qp - base_pq; pb = qp_nv_bp - base_pb; objs = qp_obj_polys - base_obj; sprn = qp_spr_total - base_sprn;
-		fprintf(stderr, "qpprof: frame %d fps %.1f worst_ms %.1f | per frame: walls+models_ms %.2f overlay_ms %.2f in_draw_calls_ms %.2f wait_ms %.2f texels %.0f qtex %.1f btex %.1f fill_px %.0f model_polys %.1f sprites %.1f palette_changes %ld robots_ms %.2f robots_draw_ms %.2f tex_copies %.1f\n",
+		fprintf(stderr, "qpprof: frame %d fps %.1f worst_ms %.1f | per frame: walls+models_ms %.2f overlay_ms %.2f in_draw_calls_ms %.2f wait_ms %.2f texels %.0f qtex %.1f btex %.1f fill_px %.0f model_polys %.1f sprites %.1f palette_changes %ld robots_ms %.2f robots_draw_ms %.2f tex_copies %.1f density %.2f\n",
 			nv_frame, n / secs, w_max, mhz > 0 ? c_face / (mhz * 1000.0) / n : 0.0, mhz > 0 ? c_ov / (mhz * 1000.0) / n : 0.0, mhz > 0 ? c_sub / (mhz * 1000.0) / n : 0.0,
 			wait / n, tex / n, (double)pq / n, (double)pb / n, fill / n, (double)objs / n, (double)sprn / n, flashes,
-			mhz > 0 ? (qp_obj_cyc - base_ocyc) / (mhz * 1000.0) / n : 0.0, mhz > 0 ? (qp_obj_sub_cyc - base_osub) / (mhz * 1000.0) / n : 0.0, (double)(qp_face_copied - base_cop) / n);
+			mhz > 0 ? (qp_obj_cyc - base_ocyc) / (mhz * 1000.0) / n : 0.0, mhz > 0 ? (qp_obj_sub_cyc - base_osub) / (mhz * 1000.0) / n : 0.0, (double)(qp_face_copied - base_cop) / n, qp_face_density());
 		base_ocyc = qp_obj_cyc; base_osub = qp_obj_sub_cyc; base_cop = qp_face_copied;
 		base_face = qp_face_cyc; base_ov = qp_ov_cyc; base_sub = qp_nv_submit_cyc; base_tex = qp_nv_texels; base_fill = qp_nv_fill; base_wait = qp_nv_wait_total;
 		base_pq = qp_nv_qp; base_pb = qp_nv_bp; base_obj = qp_obj_polys; base_sprn = qp_spr_total;
@@ -283,6 +286,28 @@ static void prof_frame(void)
 }
 
 /* frame boundary (called once per game frame, from calc_frame_time via the timedemo hook) */
+/* frame times, and adaptive texture density: on in play, off in timedemos (benches stay comparable) unless -nvadaptive;
+   -nvfixeddensity: off. The frame time is flip to flip; a frame after a long gap (menus, loading) is
+   not counted. */
+void qp_face_density_adapt(double frame_ms);	/* qpface.c */
+int qp_density_adaptive = -1;
+long qp_frame_hist[800];	/* frames by time, half-ms bins (flip to flip, gaps over 400 ms left out) */
+static void density_adapt(void)
+{
+	static LARGE_INTEGER fq, last;
+	LARGE_INTEGER now;
+	double ms;
+	if (qp_density_adaptive < 0) qp_density_adaptive = !FindArg("-nvfixeddensity") && (!qp_timedemo_on || FindArg("-nvadaptive"));
+	if (!fq.QuadPart) QueryPerformanceFrequency(&fq);
+	QueryPerformanceCounter(&now);
+	ms = last.QuadPart ? (double)(now.QuadPart - last.QuadPart) * 1000.0 / fq.QuadPart : 0;
+	last = now;
+	if (ms > 0 && ms < 400) {
+		qp_frame_hist[(int)(ms * 2)]++;	/* half-ms bins: the timedemo's 1% low */
+		if (qp_density_adaptive) qp_face_density_adapt(ms);
+	}
+}
+
 void qp_nv_frame(void)
 {
 	if (!nv_up) { nv_open(); return; }
@@ -307,7 +332,7 @@ void qp_nv_frame(void)
 	prof_frame();
 	qp_nv_qp += Nvd.qpatches; qp_nv_bp += Nvd.bpatches; qp_nv_texels += Nvd.texels; qp_nv_oor += Nvd.oor; qp_nv_submit_cyc += Nvd.submit_cyc; qp_nv_fill += Nvd.fillpx;
 	qp_face_newframe();	/* this frame's waits on the card (previous flip's vblank, queue) */
-	nvd_begin_frame();	/* resets the device's per-frame wait */
+	nvd_begin_frame();	/* resets the device's per-frame wait */	density_adapt();
 }
 
 /* average colour of a bitmap (palette, 6-bit) -> cached per bitmap */

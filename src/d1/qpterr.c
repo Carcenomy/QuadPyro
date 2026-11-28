@@ -8,8 +8,7 @@
    steps), same texture coordinates (a quarter of the texture a cell), corner lights from Parallax's
    light table; same far-to-near order at block level, and the mine drawn once its four ground cells
    are, as draw_cell does. Blocks with a point behind the eye, edge cells left over from an odd grid,
-   and anything the patch path declines go to Parallax's draw_cell. Opt-in, -nvcurvedterrain (2026-11-29: smoother hills but a blockier
-   foreground, and little saved: the exit scene's cost is the close-up Pyro-GX, not the terrain). */
+   and anything the patch path declines go to Parallax's draw_cell. -nvflatterrain: Parallax's way. */
 #include "inferno.h"
 #include "3d.h"
 #include "gr.h"
@@ -170,7 +169,7 @@ int qp_terrain(vms_vector *org_point, int org_2dx, int org_2dy)
 	int nci = grid_w - 1, ncj = grid_h - 1;	/* cells */
 	int nbi = (nci + 1) / 2, nbj = (ncj + 1) / 2;	/* blocks (the last may be one cell wide) */
 	int vi, vj, bi, bj, pass_i, pass_j;
-	if (flat_terrain < 0) flat_terrain = FindArg("-nvcurvedterrain") == 0;	/* opt-in until judged on Wub */
+	if (flat_terrain < 0) flat_terrain = FindArg("-nvflatterrain") != 0;
 	if (!qp_nv_is_up() || flat_terrain) return 0;
 	mine_tiles_drawn = 0;
 	memset(yc_flags, 0, 256);

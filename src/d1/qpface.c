@@ -188,8 +188,23 @@ static int cx0, cy0, cx1, cy1;	/* the current window on screen (px, exclusive) *
 #define NEAR_Z (1.0 / 16)
 #define MAX_DEPTH 6
 #define MAX_FORCE_DEPTH 10
-static double DENSITY = 0.5;	/* -nvdensity D: texels per screen pixel along each axis (0.5: Descent's 320x200 detail at 640x480) */
-void qp_face_set_density(double d) { if (d > 0.05) DENSITY = d; }
+static double DENSITY = 0.5, DENSITY_TOP = 0.5, DENSITY_LOW = 0.35;	/* -nvdensity D: texels per screen pixel along each axis (0.5: Descent's 320x200 detail at 640x480) */
+void qp_face_set_density(double d) { if (d > 0.05) DENSITY = DENSITY_TOP = d; }
+/* adaptive density (qpnv.c, per frame): down fast while frames are slow, back up slowly, between
+   DENSITY_LOW and the set density; level picks step by powers of two, so the slow climb keeps the
+   detail from flickering between levels */
+double qp_face_density_sum; long qp_face_density_n;
+void qp_face_set_density_low(double d) { if (d > 0.05) DENSITY_LOW = d; }
+double qp_face_density(void) { return DENSITY; }
+void qp_face_density_adapt(double frame_ms)
+{
+	double low = DENSITY_LOW < DENSITY_TOP ? DENSITY_LOW : DENSITY_TOP;
+	if (frame_ms > 45.0) DENSITY -= frame_ms > 70.0 ? 0.05 : 0.02;	/* under 22 fps: down */
+	else if (frame_ms < 35.0) DENSITY += 0.002;	/* over 28 fps: back up, ~1.5 s from floor to top at 30 fps */
+	if (DENSITY < low) DENSITY = low;
+	if (DENSITY > DENSITY_TOP) DENSITY = DENSITY_TOP;
+	qp_face_density_sum += DENSITY; qp_face_density_n++;
+}
 static double depth_ratio = 1.5;	/* -nvdepth R */
 #define GROW 0.5
 #define FLAT_PX 0.4
