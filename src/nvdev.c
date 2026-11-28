@@ -916,6 +916,14 @@ void nvd_patch(const nvtexref *t, const float (*pts)[2], int npts, int alpha)
 {
 	qcmd *c;
 	int k;
+	if (t->w < 4 || t->w > 256 || (t->w & (t->w - 1)) || t->h < 4 || t->h > 256 || (t->h & (t->h - 1))) {
+		/* the NV1's texture patches take power-of-two sizes only (4..256): refused here in both builds,
+		   so the simulator fails as the card would (the title card's 24x24 patches drew garbage on Wub) */
+		static int said;
+		if (!said++) qp_log("nvdev: patch texture %dx%d refused (sizes must be powers of two, 4..256)\n", t->w, t->h);
+		Nvd.oor++;
+		return;
+	}
 	for (k = 0; k < npts; k++)	/* the S12.4 range: the rasteriser's coordinates are 12-bit, larger ones wrap */
 		if (pts[k][0] < -2040.0f || pts[k][0] > 2040.0f || pts[k][1] < -2040.0f || pts[k][1] > 2040.0f) { Nvd.oor++; return; }
 	if (npts == 9) Nvd.qpatches++; else Nvd.bpatches++;
