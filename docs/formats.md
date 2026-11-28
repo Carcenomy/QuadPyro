@@ -54,3 +54,12 @@ Faces by vertex count, all 78 models: 3: 1443, 4: 1112, 5: 273, 6: 84, 7: 30, 8:
     90,40           station position
 Terrain cells map 1/4 of the texture each (MAIN/TERRAIN.C draw_cell: u, v = i/4, j/4), so a 4x4
 block of cells maps the whole 64x64 texture once.
+
+## HMI songs (*.hmp in DESCENT.HOG; 27 songs; checked 2026-11-28, player in src/d1/qpsound.c)
+- "HMIMIDIP" at 0; int32 track count at 0x30; int32 ticks per second at 0x38 (120 in every song);
+  int32 song length in seconds at 0x3c (matches the last event time to ~1 s; game22 has ~10 s spare).
+- Tracks from 0x308: int32 track number, int32 length including this 12-byte header, int32 0, events.
+- Event: delay in 7-bit groups, least significant first, the LAST byte has bit 7 SET (the reverse of
+  standard MIDI); then a full status byte (no running status) and its data; FF meta events use a
+  standard MIDI length. Controllers 109-111 (0x6d-0x6f) carry HMI loop markers with values > 127.
+

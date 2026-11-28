@@ -252,6 +252,12 @@ def build_ours(env):
                         '/Fo' + os.path.join(gen, 'qpsound.obj'), os.path.join(COMPAT, 'qpsound.c')],
                        cwd=gen, env=env, capture_output=True, text=True, errors='replace')
     res.append(('OURS', 'qpsound', 'c', p.returncode, p.stdout + p.stderr))
+    # mouse and joystick on DirectInput: as qpsound.c
+    p = subprocess.run([env['QP_CL'], '/nologo', '/c', '/W3', '/O2', '/D_CRT_SECURE_NO_WARNINGS', '/DWIN32',
+                        '/I' + os.path.join(ROOT, '..', 'refs', 'dx5sdk', 'sdk', 'inc'),
+                        '/Fo' + os.path.join(gen, 'qpinput.obj'), os.path.join(COMPAT, 'qpinput.c')],
+                       cwd=gen, env=env, capture_output=True, text=True, errors='replace')
+    res.append(('OURS', 'qpinput', 'c', p.returncode, p.stdout + p.stderr))
     # the NV1 variant of the device and the bridge (/DQP_NV1, NVLIB): kept apart in d1objnv,
     # tools/d1link.py swaps them in for out/d1nv1.exe
     nvo = os.path.join(OUT, 'd1objnv')

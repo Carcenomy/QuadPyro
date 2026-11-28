@@ -77,38 +77,7 @@ int qp_outp(unsigned port, int value)
 void qp_disable(void) { }
 void qp_enable(void) { }
 
-/* ---- mouse and joystick: not present yet (DirectInput comes next); the game handles absence ---- */
-int mouse_init(int enable_cyberman) { (void)enable_cyberman; return 0; }
-void mouse_close(void) { }
-void mouse_flush(void) { }
-int mouse_get_btns(void) { return 0; }
-void mouse_get_pos(int *x, int *y) { *x = *y = 0; }
-void mouse_get_delta(int *dx, int *dy) { *dx = *dy = 0; }
-void mouse_get_cyberman_pos(int *x, int *y) { *x = *y = 0; }
-void mouse_set_pos(int x, int y) { (void)x; (void)y; }
-void mouse_set_limits(int x1, int y1, int x2, int y2) { (void)x1; (void)y1; (void)x2; (void)y2; }
-fix mouse_button_down_time(int b) { (void)b; return 0; }
-int mouse_button_down_count(int b) { (void)b; return 0; }
-int mouse_button_state(int b) { (void)b; return 0; }
-
-int joy_init(void) { return 0; }
-void joy_close(void) { }
-void joy_flush(void) { }
-int joy_present;
-unsigned char joy_get_present_mask(void) { return 0; }
-int joy_get_btns(void) { return 0; }
-void joy_get_pos(int *x, int *y) { *x = *y = 0; }
-int joy_get_scaled_reading(int raw, int axn) { (void)raw; (void)axn; return 0; }
-void joy_get_cal_vals(int *mn, int *ce, int *mx) { int i; for (i = 0; i < 4; i++) mn[i] = ce[i] = mx[i] = 0; }
-void joy_set_cal_vals(int *mn, int *ce, int *mx) { (void)mn; (void)ce; (void)mx; }
-void joy_set_cen(void) { }
-void joy_set_slow_reading(int flag) { (void)flag; }
-void joy_set_timer_rate(int max_value) { (void)max_value; }
-void joy_set_btn_values(int btn, int state, fix td, int dc, int uc) { (void)btn; (void)state; (void)td; (void)dc; (void)uc; }
-int joy_get_button_state(int btn) { (void)btn; return 0; }
-int joy_get_button_down_cnt(int btn) { (void)btn; return 0; }
-fix joy_get_button_down_time(int btn) { (void)btn; return 0; }
-unsigned char joystick_read_raw_axis(unsigned char mask, int *axis) { int i; (void)mask; for (i = 0; i < 4; i++) axis[i] = 0; return 0; }
+/* ---- mouse and joystick: qpinput.c (DirectInput) ---- */
 
 /* ---- DPMI: flat Win32 memory; locking succeeds, real-mode services are absent ---- */
 int dpmi_init(int verbose) { (void)verbose; return 1; }

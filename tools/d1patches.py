@@ -14,6 +14,9 @@ Force-included into every file: src/d1/qpcompat.h (DOS keywords, REGS/int386 tha
 """
 
 PATCHES = [
+    # ---- exit sequence, outside: the 3D canvas is cleared to black, then stars, satellite, terrain;
+    # on the NV1 the clear keys the canvas as 3D (255) and clears that area of the frame to black ----
+    ('MAIN/ENDLEVEL.C', '\tgr_clear_canvas(BM_XRGB(0,0,0));\n\n\tg3_start_instance_matrix(&vmd_zero_vector,&surface_orient);', '\tqp_clear_3d_canvas();	/* qp: was gr_clear_canvas(BM_XRGB(0,0,0)) */\n\n\tg3_start_instance_matrix(&vmd_zero_vector,&surface_orient);', 1),
     # ---- briefing robots: draw_model_picture renders into a temporary canvas and copies it into the
     # briefing window afterwards; the NV1 draws as it goes, so the canvas is placed there first ----
     ('MAIN/POLYOBJ.C', '\tgr_set_current_canvas(temp_canv);\n\tgr_clear_canvas( BM_XRGB(0,0,0) );\n',

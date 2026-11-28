@@ -50,6 +50,7 @@ static void nv_close(void) { if (nv_up) nvd_shutdown(); nv_up = 0; }
 void qp_nv_crash_close(void) { nv_close(); }
 
 void qp_over_invalidate(void);	/* qpover.c */
+void qp_input_poll(void);	/* qpinput.c */
 void key_handler_qp(unsigned char qp_sc);	/* BIOS/KEY.C: Parallax's int 9 handler, fed one byte at a time */
 extern int qp_timedemo_on;	/* qptdemo.c */
 static LRESULT CALLBACK nv_wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
@@ -215,6 +216,7 @@ void qp_pump(void)
 	now = GetTickCount();
 	if (!nv_up) nv_open();
 	pump_messages();
+	qp_input_poll();
 	if (nv_up && now - last_3d_flip > 120 && now - last_present >= 28) {
 		last_present = now;
 		qp_face_newframe();	/* no 3D this frame: the whole screen is 2D */
@@ -231,6 +233,7 @@ void qp_nv_frame(void)
 {
 	if (!nv_up) { nv_open(); return; }
 	pump_messages();
+	qp_input_poll();
 	if (qp_timedemo_on && (GetAsyncKeyState(VK_ESCAPE) & 0x8000)) {	/* a timedemo: Esc aborts it */
 		fprintf(stderr, "qpnv: Esc: aborted at frame %d\n", nv_frame);
 		exit(2);	/* atexit: NvClose */

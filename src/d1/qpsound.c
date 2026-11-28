@@ -2,7 +2,7 @@
    Each sample Parallax starts becomes a voice: a duplicate of one static buffer per sound (made from
    the PIG's 8-bit unsigned mono 11025 Hz data on first use), with volume and pan set from SOS's
    ranges. _MAX_VOICES (32) handles, one per NV1 audio channel. DirectSound mixes on its own, so the
-   SOS timer calls do nothing. MIDI: not yet (every call fails; DIGI.C then plays no music). */
+   SOS timer calls do nothing. MIDI: Descent's HMP songs on the Windows MIDI mapper (below). */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <mmsystem.h>
@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
+#include <stdlib.h>
 #include "qpsos.h"
 
 extern int digi_driver_board, digi_midi_type;	/* DIGI.C (CONFIG.C reads them from descent.cfg) */
@@ -26,10 +27,11 @@ long qp_snd_starts, qp_snd_refused;	/* whole run */
 
 /* -nosound off and no sound card configured: DirectSound is the board (descent.cfg's DOS boards
    mean nothing here); MIDI stays off until the music path exists */
+int FindArg(char *s);	/* ARGS.C */
 void qp_sound_config(void)
 {
 	digi_driver_board = QP_DSOUND_BOARD;
-	digi_midi_type = 0;
+	digi_midi_type = FindArg("-nomusic") ? 0 : QP_MIDI_WINMM;
 }
 
 static int ds_open(void)
@@ -176,20 +178,236 @@ WORD sosTIMERRemoveEvent(WORD handle) { (void)handle; return 0; }
 void sosTIMERHandler(void) { }
 
 void *_lpSOSMIDITrack[1][_SOS_MIDI_MAX_TRACKS];
+
+/* ======== MIDI: Descent's HMI .hmp songs on the Windows MIDI mapper (Wub: the NV1 WaveTable driver) ========
+   HMP layout (checked against DESCENT.HOG): "HMIMIDIP" at 0, track count at 0x30, ticks per second at
+   0x38 (120), tracks from 0x308, each a 12-byte header (int32 track number, int32 length including the
+   header, int32 0) then events: a delay in 7-bit groups, least significant first, the last group's byte
+   with bit 7 set; then a full status byte and its data (no running status), FF meta events with a
+   standard MIDI length. HMI's own controllers 102..119 (loop markers, values above 127) are dropped.
+   All tracks are merged into one time-ordered list and played by a thread with midiOutShortMsg; no
+   midiStream and no SysEx (notes/nv1-notes.md: the NV1 driver refuses SysEx and goes silent after a
+   stream stop / restart). Master volume scales each channel's controller 7. */
+typedef struct { unsigned long tick, seq; DWORD msg; } mev;
+static HMIDIOUT hmo;
+static int midi_open_ok;
+static mev *song_ev;
+static int song_n, song_loop, song_tps = 120;
+static volatile int play_on, play_quit;
+static HANDLE play_thread;
+static CRITICAL_SECTION midi_cs;
+static int midi_cs_ok;
+static int master_vol = 127, chan_vol[16];
+
+static void midi_lock(void) { if (!midi_cs_ok) { InitializeCriticalSection(&midi_cs); midi_cs_ok = 1; } EnterCriticalSection(&midi_cs); }
+static void midi_unlock(void) { LeaveCriticalSection(&midi_cs); }
+
+static void midi_send(DWORD m)	/* caller holds the lock */
+{
+	if (!hmo) return;
+	if ((m & 0xf0) == 0xb0 && ((m >> 8) & 0x7f) == 7) {	/* channel volume: remember, send scaled */
+		int ch = m & 15, v = (m >> 16) & 0x7f;
+		chan_vol[ch] = v;
+		m = (m & 0xffff) | ((DWORD)(v * master_vol / 127) << 16);
+	}
+	midiOutShortMsg(hmo, m);
+}
+static void midi_all_off(void)	/* caller holds the lock */
+{
+	int ch;
+	if (!hmo) return;
+	for (ch = 0; ch < 16; ch++) {
+		midiOutShortMsg(hmo, 0xb0 | ch | (64 << 8));	/* sustain off */
+		midiOutShortMsg(hmo, 0xb0 | ch | (123 << 8));	/* all notes off */
+		midiOutShortMsg(hmo, 0xb0 | ch | (120 << 8));	/* all sound off */
+	}
+}
+
+static int ev_cmp(const void *a, const void *b)
+{
+	const mev *x = (const mev *)a, *y = (const mev *)b;
+	if (x->tick != y->tick) return x->tick < y->tick ? -1 : 1;
+	return x->seq < y->seq ? -1 : x->seq > y->seq ? 1 : 0;	/* same tick: file order */
+}
+static int hmi_var(const unsigned char *p, const unsigned char *e, unsigned long *v)
+{
+	const unsigned char *s = p;
+	unsigned long x = 0;
+	int sh = 0;
+	while (p < e && !(*p & 0x80)) { x |= (unsigned long)(*p++) << sh; sh += 7; }
+	if (p >= e) return 0;
+	x |= (unsigned long)(*p++ & 0x7f) << sh;
+	*v = x;
+	return (int)(p - s);
+}
+static int std_var(const unsigned char *p, const unsigned char *e, unsigned long *v)
+{
+	const unsigned char *s = p;
+	unsigned long x = 0;
+	while (p < e) { x = (x << 7) | (*p & 0x7f); if (!(*p++ & 0x80)) { *v = x; return (int)(p - s); } }
+	return 0;
+}
+/* the song as one sorted event list; 0 if not an HMP */
+static int hmp_parse(const unsigned char *d, long len)
+{
+	long o = 0x308;
+	int ntr, t, cap = 4096, n = 0;
+	mev *ev;
+	if (len < 0x308 || memcmp(d, "HMIMIDIP", 8)) return 0;
+	ntr = *(const int *)(d + 0x30);
+	song_tps = *(const int *)(d + 0x38);
+	if (song_tps < 1 || song_tps > 10000) song_tps = 120;
+	if (ntr < 1 || ntr > 64) return 0;
+	ev = (mev *)malloc(cap * sizeof(mev));
+	if (!ev) return 0;
+	for (t = 0; t < ntr && o + 12 <= len; t++) {
+		long tl = *(const int *)(d + o + 4);
+		const unsigned char *p = d + o + 12, *e = d + o + tl;
+		unsigned long tick = 0;
+		if (tl < 12 || o + tl > len) break;
+		while (p < e) {
+			unsigned long dt, ml;
+			int k = hmi_var(p, e, &dt), st, nd;
+			if (!k) break;
+			p += k; tick += dt;
+			if (p >= e) break;
+			st = *p++;
+			if (st == 0xff) {	/* meta: type, length, data */
+				if (p >= e) break;
+				p++;
+				k = std_var(p, e, &ml);
+				if (!k) break;
+				p += k + ml;
+				continue;
+			}
+			if (st == 0xf0 || st == 0xf7) {	/* SysEx: skipped */
+				k = std_var(p, e, &ml);
+				if (!k) break;
+				p += k + ml;
+				continue;
+			}
+			if (!(st & 0x80)) break;	/* not an event: stop this track */
+			nd = ((st & 0xf0) == 0xc0 || (st & 0xf0) == 0xd0) ? 1 : 2;
+			if (p + nd > e) break;
+			if ((st & 0xf0) == 0xb0 && p[0] >= 102 && p[0] <= 119) { p += nd; continue; }	/* HMI's controllers */
+			if (n == cap) { mev *ne = (mev *)realloc(ev, (cap *= 2) * sizeof(mev)); if (!ne) break; ev = ne; }
+			ev[n].tick = tick; ev[n].seq = (unsigned long)n;
+			ev[n].msg = (DWORD)st | ((DWORD)(p[0] & 0x7f) << 8) | (nd > 1 ? ((DWORD)(p[1] & 0x7f) << 16) : 0);
+			n++;
+			p += nd;
+		}
+		o += tl;
+	}
+	qsort(ev, n, sizeof(mev), ev_cmp);
+	song_ev = ev; song_n = n;
+	return n > 0;
+}
+
+static DWORD WINAPI play_proc(LPVOID arg)
+{
+	DWORD t0 = timeGetTime();
+	int i = 0;
+	(void)arg;
+	while (!play_quit) {
+		midi_lock();
+		if (play_on && song_ev) {
+			unsigned long now = (unsigned long)((timeGetTime() - t0) * (__int64)song_tps / 1000);
+			while (i < song_n && song_ev[i].tick <= now) midi_send(song_ev[i++].msg);
+			if (i >= song_n) {
+				if (song_loop) { i = 0; t0 = timeGetTime(); }
+				else play_on = 0;
+			}
+		} else { i = 0; t0 = timeGetTime(); }
+		midi_unlock();
+		Sleep(5);
+	}
+	return 0;
+}
+
 WORD sosMIDIInitSystem(char *path, WORD debug) { (void)path; (void)debug; return 0; }
 WORD sosMIDIUnInitSystem(void) { return 0; }
-WORD sosMIDIInitDriver(WORD type, _SOS_MIDI_HARDWARE *hw, _SOS_MIDI_INIT_DRIVER *init, WORD *handle) { (void)type; (void)hw; (void)init; *handle = 0xffff; return 1; }
-WORD sosMIDIUnInitDriver(WORD driver, WORD a) { (void)driver; (void)a; return 0; }
-WORD sosMIDIResetDriver(WORD driver) { (void)driver; return 0; }
+WORD sosMIDIInitDriver(WORD type, _SOS_MIDI_HARDWARE *hw, _SOS_MIDI_INIT_DRIVER *init, WORD *handle)
+{
+	MMRESULT r;
+	DWORD tid;
+	(void)hw; (void)init;
+	if (type != QP_MIDI_WINMM) return 1;
+	if (!hmo) {
+		if ((r = midiOutOpen(&hmo, MIDI_MAPPER, 0, 0, CALLBACK_NULL)) != MMSYSERR_NOERROR) { qp_log("qpsound: midiOutOpen failed (%u): no music\n", (unsigned)r); hmo = NULL; return 1; }
+		{
+			MIDIOUTCAPS caps;
+			if (midiOutGetDevCaps((UINT)MIDI_MAPPER, &caps, sizeof(caps)) == MMSYSERR_NOERROR) qp_log("qpsound: MIDI out through \"%s\"\n", caps.szPname);
+		}
+	}
+	if (!play_thread) {
+		timeBeginPeriod(1);
+		play_quit = 0;
+		play_thread = CreateThread(NULL, 0, play_proc, NULL, 0, &tid);	/* Win95: lpThreadId must not be NULL */
+		if (play_thread) SetThreadPriority(play_thread, THREAD_PRIORITY_HIGHEST);
+	}
+	*handle = 0;
+	return 0;
+}
+WORD sosMIDIUnInitDriver(WORD driver, WORD a)
+{
+	(void)driver; (void)a;
+	if (play_thread) { play_quit = 1; WaitForSingleObject(play_thread, 1000); CloseHandle(play_thread); play_thread = NULL; timeEndPeriod(1); }
+	if (hmo) { midi_lock(); midi_all_off(); midi_unlock(); midiOutClose(hmo); hmo = NULL; }
+	return 0;
+}
+WORD sosMIDIResetDriver(WORD driver) { (void)driver; if (hmo) { midi_lock(); midi_all_off(); midi_unlock(); } return 0; }
 WORD sosMIDIEnableChannelStealing(WORD on) { (void)on; return 0; }
-WORD sosMIDISetInsData(WORD driver, void *data, WORD a) { (void)driver; (void)data; (void)a; return 1; }
-WORD sosMIDIInitSong(_SOS_MIDI_INIT_SONG *song, _SOS_MIDI_TRACK_DEVICE *map, WORD *handle) { (void)song; (void)map; *handle = 0xffff; return 1; }
-WORD sosMIDIUnInitSong(WORD song) { (void)song; return 0; }
-WORD sosMIDIStartSong(WORD song) { (void)song; return 1; }
-WORD sosMIDIStopSong(WORD song) { (void)song; return 0; }
-WORD sosMIDIPauseSong(WORD song, WORD a) { (void)song; (void)a; return 0; }
-WORD sosMIDIResumeSong(WORD song) { (void)song; return 0; }
-WORD sosMIDISetMasterVolume(int volume) { (void)volume; return 0; }
+WORD sosMIDISetInsData(WORD driver, void *data, WORD a) { (void)driver; (void)data; (void)a; return 0; }
+WORD sosMIDIInitSong(_SOS_MIDI_INIT_SONG *song, _SOS_MIDI_TRACK_DEVICE *map, WORD *handle)
+{
+	(void)map;
+	*handle = 0xffff;
+	if (!hmo || !song || !song->lpSongData) return 1;
+	midi_lock();
+	play_on = 0;
+	free(song_ev); song_ev = NULL; song_n = 0;
+	if (!hmp_parse((const unsigned char *)song->lpSongData, 1L << 24)) { midi_unlock(); qp_log("qpsound: song not HMP: no music\n"); return 1; }
+	song_loop = song->lpSongCallback != NULL;	/* DIGI.C loops a song through this callback */
+	midi_unlock();
+	*handle = 0;
+	return 0;
+}
+WORD sosMIDIUnInitSong(WORD song)
+{
+	(void)song;
+	midi_lock();
+	play_on = 0; midi_all_off();
+	free(song_ev); song_ev = NULL; song_n = 0;
+	midi_unlock();
+	return 0;
+}
+WORD sosMIDIStartSong(WORD song)
+{
+	int ch;
+	(void)song;
+	if (!song_ev) return 1;
+	midi_lock();
+	for (ch = 0; ch < 16; ch++) chan_vol[ch] = 100;
+	midi_all_off();
+	play_on = 1;
+	midi_unlock();
+	return 0;
+}
+WORD sosMIDIStopSong(WORD song) { (void)song; midi_lock(); play_on = 0; midi_all_off(); midi_unlock(); return 0; }
+WORD sosMIDIPauseSong(WORD song, WORD a) { (void)a; return sosMIDIStopSong(song); }
+WORD sosMIDIResumeSong(WORD song) { (void)song; if (song_ev) { midi_lock(); play_on = 1; midi_unlock(); } return 0; }
+WORD sosMIDISetMasterVolume(int volume)
+{
+	int ch;
+	if (volume < 0) volume = 0;
+	if (volume > 127) volume = 127;
+	if (!hmo) { master_vol = volume; return 0; }
+	midi_lock();
+	master_vol = volume;
+	for (ch = 0; ch < 16; ch++) midiOutShortMsg(hmo, 0xb0 | ch | (7 << 8) | ((DWORD)(chan_vol[ch] * master_vol / 127) << 16));
+	midi_unlock();
+	return 0;
+}
 
-/* Gravis UltraSound patch loading (loadpats.c, not in the released source): MIDI is not here yet */
+/* Gravis UltraSound patch loading (loadpats.c, not in the released source): not used (General MIDI) */
 int loadpats(char *filename) { (void)filename; return 1; }

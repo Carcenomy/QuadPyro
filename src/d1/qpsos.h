@@ -39,6 +39,7 @@ typedef unsigned long DWORD_SOS;
 #define _MIDI_FM 0xa011
 #define _MIDI_OPL3 0xa012
 #define QP_DSOUND_BOARD 0xe0d5	/* ours: DirectSound */
+#define QP_MIDI_WINMM 0xa0d5	/* ours: the Windows MIDI mapper (qpsound.c) */
 
 #pragma pack(push, 1)	/* DIGI.C is built /Zp1, qpsound.c with DirectSound's default packing */
 typedef struct {

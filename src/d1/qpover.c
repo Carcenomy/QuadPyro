@@ -279,3 +279,18 @@ void qp_model_picture(grs_canvas *temp, grs_canvas *dest)
 	qp_face_clip_none();
 	nvd_rect((int)(ox * sx), (int)(oy * sy), (int)((ox + b->bm_w) * sx + 0.5), (int)((oy + b->bm_h) * sy + 0.5), 0);
 }
+
+/* ENDLEVEL.C render_external_scene's gr_clear_canvas(black) on the 3D canvas: what is drawn into the
+   canvas after it (stars) stays 2D; the rest is the 3D's. Without NV1 or 2D layer: the original clear. */
+void qp_clear_3d_canvas(void)
+{
+	grs_bitmap *b = &grd_curcanv->cv_bitmap;
+	int ox, oy, y;
+	double sx, sy;
+	if (!qp_nv_is_up() || !qp_over_on) { gr_clear_canvas(BM_XRGB(0, 0, 0)); return; }
+	for (y = 0; y < b->bm_h; y++) memset(b->bm_data + y * b->bm_rowsize, 255, b->bm_w);
+	qp_canvas_origin(&ox, &oy);
+	sx = nvd_width() / 320.0; sy = nvd_height() / 200.0;
+	qp_face_clip_none();
+	nvd_rect((int)(ox * sx), (int)(oy * sy), (int)((ox + b->bm_w) * sx + 0.5), (int)((oy + b->bm_h) * sy + 0.5), 0);
+}
