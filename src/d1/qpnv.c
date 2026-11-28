@@ -41,6 +41,8 @@ static void shot_parse(const char *s);
 void qp_overlay(void);	/* qpover.c */
 extern int qp_over_on, qp_over_nosend, qp_over_opaque, qp_spr_off, qp_obj_on;
 void qp_face_set_level_slack(double f);
+extern int qp_face_curves;
+void qp_face_set_curve_deg(double d);
 void qp_face_set_depth_ratio(double r);
 
 static HWND nv_wnd;
@@ -119,6 +121,8 @@ static void nv_open(void)
 	if (FindArg("-nv2dopaque")) qp_over_opaque = 1;
 	if (FindArg("-nvnosprite")) qp_spr_off = 1;
 	if (FindArg("-nvobjflat")) qp_obj_on = 0;
+	if (FindArg("-nvflatwalls")) qp_face_curves = 0;	/* no curved mine sides */
+	if ((t = FindArg("-nvcurvedeg")) != 0 && Args[t + 1]) qp_face_set_curve_deg(atof(Args[t + 1]));
 	if ((t = FindArg("-nvshot")) != 0 && Args[t + 1]) shot_parse(Args[t + 1]);
 	if (FindArg("-nvflat")) qp_face_on = 0;	/* faces through Parallax's clipper as flat fans (stage 1) */
 	if (FindArg("-nvnosubmit")) qp_face_nosubmit = 1;
@@ -228,6 +232,44 @@ void qp_pump(void)
 	in_pump = 0;
 }
 
+/* play profile: one line every ~2 s of 3D frames (d1err.log), per-frame averages over that window */
+extern double qp_face_cyc, qp_ov_cyc, qp_spr_texels;	/* qpface.c, qpover.c */
+extern long qp_spr_total, qp_obj_polys;
+extern int qp_dac_gen;
+static void prof_frame(void)
+{
+	static LARGE_INTEGER fq, last, w0;
+	static double cyc0;
+	static double w_max, c_face, c_ov, c_sub, tex, fill, wait, spr;
+	static long n, pq, pb, objs, sprn, flashes;
+	static int dac_last;
+	static double base_face, base_ov, base_sub, base_tex, base_fill, base_wait, base_spr;
+	static long base_pq, base_pb, base_obj, base_sprn;
+	LARGE_INTEGER now;
+	double dt;
+	if (qp_timedemo_on) return;
+	if (!fq.QuadPart) { QueryPerformanceFrequency(&fq); QueryPerformanceCounter(&last); w0 = last; cyc0 = nvd_rdtsc(); return; }
+	QueryPerformanceCounter(&now);
+	dt = (double)(now.QuadPart - last.QuadPart) * 1000.0 / fq.QuadPart;
+	last = now;
+	if (dt > w_max) w_max = dt;
+	n++;
+	if (qp_dac_gen != dac_last) { flashes++; dac_last = qp_dac_gen; }
+	if ((double)(now.QuadPart - w0.QuadPart) / fq.QuadPart >= 2.0) {
+		double secs = (double)(now.QuadPart - w0.QuadPart) / fq.QuadPart, cyc = nvd_rdtsc(), mhz = (cyc - cyc0) / secs / 1e6;
+		c_face = qp_face_cyc - base_face; c_ov = qp_ov_cyc - base_ov; c_sub = qp_nv_submit_cyc - base_sub;
+		tex = qp_nv_texels - base_tex; fill = qp_nv_fill - base_fill; wait = qp_nv_wait_total - base_wait;
+		pq = qp_nv_qp - base_pq; pb = qp_nv_bp - base_pb; objs = qp_obj_polys - base_obj; sprn = qp_spr_total - base_sprn;
+		fprintf(stderr, "qpprof: frame %d fps %.1f worst_ms %.1f | per frame: walls+models_ms %.2f overlay_ms %.2f in_draw_calls_ms %.2f wait_ms %.2f texels %.0f qtex %.1f btex %.1f fill_px %.0f model_polys %.1f sprites %.1f palette_changes %ld\n",
+			nv_frame, n / secs, w_max, mhz > 0 ? c_face / (mhz * 1000.0) / n : 0.0, mhz > 0 ? c_ov / (mhz * 1000.0) / n : 0.0, mhz > 0 ? c_sub / (mhz * 1000.0) / n : 0.0,
+			wait / n, tex / n, (double)pq / n, (double)pb / n, fill / n, (double)objs / n, (double)sprn / n, flashes);
+		base_face = qp_face_cyc; base_ov = qp_ov_cyc; base_sub = qp_nv_submit_cyc; base_tex = qp_nv_texels; base_fill = qp_nv_fill; base_wait = qp_nv_wait_total;
+		base_pq = qp_nv_qp; base_pb = qp_nv_bp; base_obj = qp_obj_polys; base_sprn = qp_spr_total;
+		n = 0; w_max = 0; flashes = 0; w0 = now; cyc0 = cyc;
+		(void)spr; (void)base_spr; (void)c_face; (void)c_ov; (void)c_sub;
+	}
+}
+
 /* frame boundary (called once per game frame, from calc_frame_time via the timedemo hook) */
 void qp_nv_frame(void)
 {
@@ -250,6 +292,7 @@ void qp_nv_frame(void)
 	if (shot_wanted(nv_frame)) shot(nv_frame);
 	nv_frame++;
 	qp_nv_wait_total += nvd_wait_ms();
+	prof_frame();
 	qp_nv_qp += Nvd.qpatches; qp_nv_bp += Nvd.bpatches; qp_nv_texels += Nvd.texels; qp_nv_oor += Nvd.oor; qp_nv_submit_cyc += Nvd.submit_cyc; qp_nv_fill += Nvd.fillpx;
 	qp_face_newframe();	/* this frame's waits on the card (previous flip's vblank, queue) */
 	nvd_begin_frame();	/* resets the device's per-frame wait */

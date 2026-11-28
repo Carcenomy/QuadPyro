@@ -14,6 +14,10 @@ Force-included into every file: src/d1/qpcompat.h (DOS keywords, REGS/int386 tha
 """
 
 PATCHES = [
+    # ---- palette flashes: gr_palette_step_up's DAC writes are marked, so the NV1 2D layer can keep
+    # the static cockpit on the un-flashed palette (src/d1/qpover.c) ----
+    ('2D/PALETTE.C', '\tlast_b = b;\n\n\toutp( 0x3c6, 0xff );', '\tlast_b = b;\n\n\tqp_dac_flashing = 1;	/* qp */\n\toutp( 0x3c6, 0xff );', 1),
+    ('2D/PALETTE.C', '\t}\n}\n\nvoid gr_palette_clear()', '\t}\n\tqp_dac_flashing = 0;	/* qp */\n}\n\nvoid gr_palette_clear()', 1),
     # ---- exit sequence, outside: the 3D canvas is cleared to black, then stars, satellite, terrain;
     # on the NV1 the clear keys the canvas as 3D (255) and clears that area of the frame to black ----
     ('MAIN/ENDLEVEL.C', '\tgr_clear_canvas(BM_XRGB(0,0,0));\n\n\tg3_start_instance_matrix(&vmd_zero_vector,&surface_orient);', '\tqp_clear_3d_canvas();	/* qp: was gr_clear_canvas(BM_XRGB(0,0,0)) */\n\n\tg3_start_instance_matrix(&vmd_zero_vector,&surface_orient);', 1),

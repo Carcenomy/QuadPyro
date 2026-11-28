@@ -49,20 +49,34 @@ int qp_over_opaque;	/* -nv2dopaque: tiles over the 3D sent as plain patches (wro
 int qp_over_on = 1;
 int qp_spr_off;	/* -nvnosprite: sprites not drawn (timing) */	/* -nv2doff: no 2D layer (the 3D window and black, as before) */
 
-static u16 Raw555[256];
-static int pal_gen;	/* bumped when the palette changes: sprite images are rebuilt */
-extern int qp_dac_gen;	/* qpplat.c: the emulated VGA DAC (loads, fades, flashes) */
+/* Palettes, RGB555 from the emulated VGA DAC (qpplat.c): Raw555 = what the DAC shows now (fades and the
+   damage / pickup flashes of gr_palette_step_up); Base555 = the same without those flashes. Sprites
+   and tiles over the 3D colour with Raw555 while streaming (palette-index texels, nvdev's indexed
+   form), so a palette change costs no image rebuild; static tiles use Base555, so a flash (a palette
+   change every frame while it fades) does not resend the whole cockpit. Wub 191101 had sharp dips in
+   fights: each flash step had re-converted and re-sent every tile and rebuilt every sprite image. */
+static u16 Raw555[256], Base555[256];
+static int pal_ok, base_gen_seen = -1;
+extern int qp_dac_gen, qp_dac_base_gen;
 const unsigned char *qp_dac(void);
+const unsigned char *qp_dac_base(void);
 static int dac_seen = -1;
 static void palette_check(void)
 {
 	int c;
-	const unsigned char *pal = qp_dac();
-	if (pal_gen && dac_seen == qp_dac_gen) return;
-	dac_seen = qp_dac_gen;
-	for (c = 0; c < 256; c++)
-		Raw555[c] = (u16)(((pal[c * 3] >> 1) << 10) | ((pal[c * 3 + 1] >> 1) << 5) | (pal[c * 3 + 2] >> 1));
-	pal_gen++;
+	if (!pal_ok || dac_seen != qp_dac_gen) {
+		const unsigned char *pal = qp_dac();
+		dac_seen = qp_dac_gen;
+		for (c = 0; c < 256; c++)
+			Raw555[c] = (u16)(((pal[c * 3] >> 1) << 10) | ((pal[c * 3 + 1] >> 1) << 5) | (pal[c * 3 + 2] >> 1));
+	}
+	if (!pal_ok || base_gen_seen != qp_dac_base_gen) {
+		const unsigned char *pal = qp_dac_base();
+		base_gen_seen = qp_dac_base_gen;
+		for (c = 0; c < 256; c++)
+			Base555[c] = (u16)(((pal[c * 3] >> 1) << 10) | ((pal[c * 3 + 1] >> 1) << 5) | (pal[c * 3 + 2] >> 1));
+	}
+	pal_ok = 1;
 }
 
 /* ======================= sprites ======================= */
@@ -70,8 +84,8 @@ static void palette_check(void)
 #define SPR_MAXL 7
 typedef struct {
 	grs_bitmap *bm;
-	int gen, w, h, nl;	/* level 0 size (powers of two, 4..64), number of levels */
-	u16 *lv[SPR_MAXL];	/* level i: (w >> i) x (h >> i), cutout ARGB1555 */
+	int w, h, nl;	/* level 0 size (powers of two, 4..64), number of levels */
+	ubyte *lv[SPR_MAXL];	/* level i: (w >> i) x (h >> i) palette indices, 255 = see-through */
 } spr;
 static spr *Spr;
 static ubyte rle_line[1024];
@@ -86,7 +100,7 @@ static const spr *sprite_get(grs_bitmap *bm)
 	if (!Spr) Spr = (spr *)qp_alloc(SPRN * sizeof(spr));
 	for (k = 0; k < 4; k++) {
 		s = &Spr[(h + k) & (SPRN - 1)];
-		if (s->bm == bm && s->gen == pal_gen) return s;
+		if (s->bm == bm) return s;
 		if (!s->bm) break;
 	}
 	if (k == 4) s = &Spr[h & (SPRN - 1)];
@@ -94,7 +108,7 @@ static const spr *sprite_get(grs_bitmap *bm)
 	s->bm = NULL;
 	if (!bm->bm_data || bm->bm_w < 1 || bm->bm_h < 1 || bm->bm_w > 1024) return NULL;
 	W = pow2_up(bm->bm_w, 64); H = pow2_up(bm->bm_h, 64);
-	s->lv[0] = (u16 *)qp_alloc(W * H * sizeof(u16));
+	s->lv[0] = (ubyte *)qp_alloc(W * H);
 	/* source rows: RLE bitmaps (int size, bm_h line lengths, lines) are decoded a line at a time */
 	src = bm->bm_data + ((bm->bm_flags & BM_FLAG_RLE) ? 4 + bm->bm_h : 0);
 	{
@@ -109,22 +123,19 @@ static const spr *sprite_get(grs_bitmap *bm)
 				row = rle_line;
 			} else row = bm->bm_data + sy * bm->bm_rowsize;
 			sy_prev = sy;
-			for (x = 0; x < W; x++) {
-				int c = row[x * bm->bm_w / W];
-				s->lv[0][y * W + x] = (u16)(c == 255 ? 0 : (Raw555[c] | 0x8000));
-			}
+			for (x = 0; x < W; x++) s->lv[0][y * W + x] = row[x * bm->bm_w / W];
 		}
 	}
 	s->w = W; s->h = H; s->nl = 1;
 	for (i = 1; i < SPR_MAXL && (W >> i) >= 4 && (H >> i) >= 4; i++) {	/* reduced levels: the texel at each 2x2's centre */
 		int w = W >> i, hh = H >> i;
-		const u16 *p = s->lv[i - 1];
-		s->lv[i] = (u16 *)qp_alloc(w * hh * sizeof(u16));
+		const ubyte *p = s->lv[i - 1];
+		s->lv[i] = (ubyte *)qp_alloc(w * hh);
 		for (y = 0; y < hh; y++)
 			for (x = 0; x < w; x++) s->lv[i][y * w + x] = p[(2 * y + 1) * (w * 2) + 2 * x + 1];
 		s->nl = i + 1;
 	}
-	s->bm = bm; s->gen = pal_gen;
+	s->bm = bm;
 	return s;
 }
 
@@ -147,7 +158,8 @@ void qp_sprite(grs_bitmap *bm, grs_point *v)
 	if (x0 < -2000 || y0 < -2000 || x1 > 2000 || y1 > 2000) { qp_spr_refused++; return; }	/* the card's coordinate range */
 	for (i = 0; i + 1 < s->nl && (s->w >> (i + 1)) >= (x1 - x0) * 0.5 * 0.71 && (s->h >> (i + 1)) >= (y1 - y0) * 0.5 * 0.71; i++) ;	/* level: density 0.5, nearest */
 	memset(&r, 0, sizeof(r));
-	r.p = s->lv[i]; r.pitch = s->w >> i; r.w = s->w >> i; r.h = s->h >> i; r.copy = 1;	/* the cache may replace it before a queued draw */
+	r.w = s->w >> i; r.h = s->h >> i;
+	r.ix = s->lv[i]; r.ixpitch = r.w; r.sx = 1; r.pal = Raw555; r.cut = 1;	/* coloured while streaming */
 	p[0][0] = (float)x0; p[0][1] = (float)y0;	/* TL */
 	p[1][0] = (float)x0; p[1][1] = (float)y1;	/* BL */
 	p[2][0] = (float)x1; p[2][1] = (float)y0;	/* TR */
@@ -171,22 +183,22 @@ void qp_render_canvas_key(void)
 #define TH 8
 #define NTX (320 / TW)
 #define NTY (200 / TH)
-/* the screen converted to cutout ARGB1555 (255 -> 0), redone per tile only when its bytes change;
-   patches read their texels straight from it (it is not touched again before this frame's flip,
-   which sends anything queued). Wub 180814: converting every tile over the 3D each frame cost ~2.6 ms. */
-static u16 Conv[200][320];
-static ubyte Src[200][320];	/* the bytes Conv was made from */
+/* Src: the screen's bytes as last seen, per tile (copied when a tile changes); patches stream their
+   texels straight from it as palette indices (255 see-through), so nothing is converted. It is not
+   touched again before this frame's flip, which sends anything queued. */
+static ubyte Src[200][320];
 static ubyte all255[NTY][NTX];
 static unsigned version[NTY][NTX], held[2][NTY][NTX];	/* held: the version each NV1 buffer shows (outside the 3D) */
-static int conv_ok, conv_gen, last_win[4] = { -1, -1, -1, -1 };
+static int src_ok, last_win[4] = { -1, -1, -1, -1 }, base_sent = -1;
 
-static void draw_run(int tx, int ty, int n)
+static void draw_run(int tx, int ty, int n, const u16 *pal)
 {
 	nvtexref r;
 	float p[4][2];
 	double sx = nvd_width() / 320.0, sy = nvd_height() / 200.0;
 	memset(&r, 0, sizeof(r));
-	r.p = &Conv[ty * TH][tx * TW]; r.pitch = 320; r.w = n * TW; r.h = TH;
+	r.w = n * TW; r.h = TH;
+	r.ix = &Src[ty * TH][tx * TW]; r.ixpitch = 320; r.sx = 1; r.pal = pal; r.cut = !qp_over_opaque;
 	p[0][0] = (float)(tx * TW * sx); p[0][1] = (float)(ty * TH * sy);
 	p[1][0] = p[0][0]; p[1][1] = (float)((ty + 1) * TH * sy);
 	p[2][0] = (float)((tx + n) * TW * sx); p[2][1] = p[0][1];
@@ -210,10 +222,8 @@ void qp_overlay(void)
 		qp_face_saw_3d(&x, &y, &w, &h);
 		if (w > 0) { win[0] = x; win[1] = y; win[2] = x + w; win[3] = y + h; have3d = 1; }
 	}
-	if (pal_gen != conv_gen || memcmp(win, last_win, sizeof(win))) {	/* everything again, to both buffers */
-		conv_ok = 0; conv_gen = pal_gen; memcpy(last_win, win, sizeof(win));
-		memset(held, 0xff, sizeof(held));
-	}
+	if (memcmp(win, last_win, sizeof(win))) { memcpy(last_win, win, sizeof(win)); memset(held, 0xff, sizeof(held)); }
+	if (base_sent != qp_dac_base_gen) { base_sent = qp_dac_base_gen; memset(held, 0xff, sizeof(held)); }	/* a load or fade: everything again */
 	qp_face_clip_none();
 	for (ty = 0; ty < NTY; ty++) {
 		int kind[NTX], y0 = ty * TH;
@@ -223,38 +233,36 @@ void qp_overlay(void)
 			const unsigned *p = (const unsigned *)(scr + y0 * 320 + x0);
 			unsigned *s = (unsigned *)&Src[y0][x0];
 			unsigned d = 0;
-			if (conv_ok)
+			if (src_ok)
 				for (y = 0; y < TH; y++, p += 320 / 4, s += 320 / 4) d |= (p[0] ^ s[0]) | (p[1] ^ s[1]) | (p[2] ^ s[2]) | (p[3] ^ s[3]);
-			if (!conv_ok || d) {	/* changed: convert it again */
+			if (!src_ok || d) {	/* changed: copy it */
 				unsigned a = 0xffffffffu;
-				for (y = 0; y < TH; y++) {
-					const ubyte *row = scr + (y0 + y) * 320 + x0;
-					u16 *c = &Conv[y0 + y][x0];
-					int x;
-					memcpy(&Src[y0 + y][x0], row, TW);
-					for (x = 0; x < TW; x += 4) a &= *(const unsigned *)(row + x);
-					for (x = 0; x < TW; x++) c[x] = (u16)(row[x] == 255 ? 0 : (Raw555[row[x]] | 0x8000));
+				p = (const unsigned *)(scr + y0 * 320 + x0);
+				s = (unsigned *)&Src[y0][x0];
+				for (y = 0; y < TH; y++, p += 320 / 4, s += 320 / 4) {
+					s[0] = p[0]; s[1] = p[1]; s[2] = p[2]; s[3] = p[3];
+					a &= p[0] & p[1] & p[2] & p[3];
 				}
 				all255[ty][tx] = a == 0xffffffffu;
 				version[ty][tx]++;
 			}
-			if (rows_in && x0 < win[2] && x0 + TW > win[0]) kind[tx] = !all255[ty][tx];	/* over the 3D: every frame unless all 3D */
-			else kind[tx] = held[b][ty][tx] != version[ty][tx];	/* outside: when this buffer doesn't show it yet */
+			if (rows_in && x0 < win[2] && x0 + TW > win[0]) kind[tx] = all255[ty][tx] ? 0 : 1;	/* over the 3D: every frame unless all 3D */
+			else kind[tx] = held[b][ty][tx] != version[ty][tx] ? 2 : 0;	/* outside: when this buffer doesn't show it yet */
 			held[b][ty][tx] = version[ty][tx];
 		}
-		for (tx = 0; tx < NTX; ) {	/* runs of 1, 2, 4, 8 or 16 tiles */
+		for (tx = 0; tx < NTX; ) {	/* runs of one kind, 1/2/4/8/16 tiles */
 			int n = 1;
 			if (!kind[tx]) { tx++; continue; }
 			while (n < 16 && tx + n * 2 <= NTX) {
-				for (k = n; k < n * 2 && kind[tx + k]; k++) ;
+				for (k = n; k < n * 2 && kind[tx + k] == kind[tx]; k++) ;
 				if (k < n * 2) break;
 				n *= 2;
 			}
-			draw_run(tx, ty, n);
+			draw_run(tx, ty, n, kind[tx] == 1 ? Raw555 : Base555);
 			tx += n;
 		}
 	}
-	conv_ok = 1;
+	src_ok = 1;
 	qp_ov_cyc += nvd_rdtsc() - t0;
 }
 

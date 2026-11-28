@@ -43,10 +43,12 @@ void delay(int ms) { Sleep(ms); }
 /* The VGA DAC (0x3c7 / 0x3c8 index, 0x3c9 data, 6-bit r, g, b): 2D/PALETTE.C loads, fades and
    flashes (gr_palette_step_up) the palette here, so it holds what a VGA would show; the NV1 renderer
    colours everything from it (qp_dac, qp_dac_gen). 0x3da: vertical retrace at 70 Hz by the clock. */
-static unsigned char dac[768];
+static unsigned char dac[768], dac_base[768];
 static int dac_w, dac_r;
-int qp_dac_gen;
+int qp_dac_gen, qp_dac_base_gen;
+int qp_dac_flashing;	/* set by 2D/PALETTE.C gr_palette_step_up (patched) around its writes */
 const unsigned char *qp_dac(void) { return dac; }
+const unsigned char *qp_dac_base(void) { return dac_base; }	/* the DAC without the step-up flashes */
 void qp_pump(void);	/* qpnv.c */
 int qp_inp(unsigned port)
 {
@@ -69,6 +71,7 @@ int qp_outp(unsigned port, int value)
 	case 0x3c7: dac_r = (value & 255) * 3; break;
 	case 0x3c9:
 		if (dac[dac_w] != (value & 63)) { dac[dac_w] = (unsigned char)(value & 63); qp_dac_gen++; }
+		if (!qp_dac_flashing && dac_base[dac_w] != (value & 63)) { dac_base[dac_w] = (unsigned char)(value & 63); qp_dac_base_gen++; }
 		dac_w = (dac_w + 1) % 768;
 		break;
 	}

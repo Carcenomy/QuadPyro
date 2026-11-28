@@ -25,6 +25,8 @@
 #include "gr.h"
 #include "3d.h"
 #include "rle.h"
+#include "segment.h"
+extern int Current_level_num, Highest_vertex_index;	/* GAMESEQ.C, GAMESEG.C */
 #pragma pack(push, 8)
 #include "../nvdev.h"
 #pragma pack(pop)
@@ -397,6 +399,160 @@ static void project(const v3 *p, float *o)	/* g3_project_point, then the canvas 
 	o[1] = (float)((ch2 - p->y * ch2 * iz + offy) * scy);
 }
 static void mid(v3 *r, const v3 *a, const v3 *b) { r->x = (a->x + b->x) * 0.5; r->y = (a->y + b->y) * 0.5; r->z = (a->z + b->z) * 0.5; }
+
+/* ---- the face being emitted as a 3x3 grid in view space (index col * 3 + row; col along s, row
+   along t), the quadratic surface through it: the NV1's QTex patch passes through its 9 points the
+   same way (Lagrange basis), so a leaf is that surface's own sub-grid. Flat faces: the bilinear
+   grid of their corners, where this reproduces the linear subdivision exactly. ---- */
+static v3 M[9];
+static void set_flat_M(const v3 *c)
+{
+	M[0] = c[0]; M[6] = c[1]; M[8] = c[2]; M[2] = c[3];
+	mid(&M[3], &c[0], &c[1]); mid(&M[5], &c[3], &c[2]); mid(&M[1], &c[0], &c[3]); mid(&M[7], &c[1], &c[2]);
+	mid(&M[4], &M[3], &M[5]);
+}
+static void lag(double s, double *b) { b[0] = 2.0 * (s - 0.5) * (s - 1.0); b[1] = -4.0 * s * (s - 1.0); b[2] = 2.0 * s * (s - 0.5); }
+static void evalM(double s, double t, v3 *o)
+{
+	double bs[3], bt[3];
+	int i, j;
+	lag(s, bs); lag(t, bt);
+	o->x = o->y = o->z = 0;
+	for (i = 0; i < 3; i++)
+		for (j = 0; j < 3; j++) {
+			double w = bs[i] * bt[j];
+			o->x += w * M[i * 3 + j].x; o->y += w * M[i * 3 + j].y; o->z += w * M[i * 3 + j].z;
+		}
+}
+
+/* ---- curved mine sides (the old native renderer's, src/nr.c): where two panels meet at under
+   curve_deg the edge between them bends onto a smooth curve through the neighbouring edges (Hermite
+   midpoint, tangents through the neighbours; symmetric, so both sides of an edge agree). Straight
+   runs and real corners stay as they are. Visual only: collision is Parallax's flat sides. ---- */
+int qp_face_curves = 1;	/* -nvflatwalls: 0 */
+static double curve_deg = 30.0;	/* -nvcurvedeg D. L1: the round room by the energy centre turns 22-26 deg a panel; real corners are 41-46 */
+void qp_face_set_curve_deg(double d) { if (d >= 0 && d < 90) curve_deg = d; }
+long qp_face_curved, qp_face_curve_mismatch;	/* whole run: curved sides drawn; sides whose corners were not in side order */
+#define ADJ 24
+static int *Adj, *NAdj, adj_level = -1, adj_nseg = -1, adj_nvert;
+typedef struct { double x, y, z; } d3;
+static d3 *EdgeMid;	/* per side (seg * 6 + side) * 4 edges: 01, 32, 03, 12 */
+static unsigned char *EdgeOk;
+static d3 vtx(int v) { d3 r; r.x = Vertices[v].x / 65536.0; r.y = Vertices[v].y / 65536.0; r.z = Vertices[v].z / 65536.0; return r; }
+static d3 dsub(d3 a, d3 b) { d3 r; r.x = a.x - b.x; r.y = a.y - b.y; r.z = a.z - b.z; return r; }
+static d3 dadd(d3 a, d3 b) { d3 r; r.x = a.x + b.x; r.y = a.y + b.y; r.z = a.z + b.z; return r; }
+static d3 dsc(d3 a, double k) { d3 r; r.x = a.x * k; r.y = a.y * k; r.z = a.z * k; return r; }
+static double ddot(d3 a, d3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+static double dmag(d3 a) { return sqrt(ddot(a, a)); }
+static d3 dnorm(d3 a) { double m = dmag(a); return m > 1e-9 ? dsc(a, 1.0 / m) : a; }
+static void add_adj(int a, int b)
+{
+	int k;
+	for (k = 0; k < NAdj[a]; k++) if (Adj[a * ADJ + k] == b) return;
+	if (NAdj[a] < ADJ) Adj[a * ADJ + NAdj[a]++] = b;
+}
+static int curves_ready(void)
+{
+	int sg, sd, k;
+	if (Adj && adj_level == Current_level_num && adj_nseg == Num_segments) return 1;
+	if (Num_segments < 1 || Num_segments > MAX_SEG || Highest_vertex_index < 1) return 0;
+	free(Adj); free(NAdj); free(EdgeMid); free(EdgeOk);
+	adj_nvert = Highest_vertex_index + 1;
+	Adj = (int *)qp_alloc(adj_nvert * ADJ * sizeof(int));
+	NAdj = (int *)qp_alloc(adj_nvert * sizeof(int));
+	EdgeMid = (d3 *)qp_alloc(MAX_SEG * 6 * 4 * sizeof(d3));
+	EdgeOk = (unsigned char *)qp_alloc(MAX_SEG * 6);
+	for (sg = 0; sg < Num_segments; sg++)
+		for (sd = 0; sd < 6; sd++)
+			for (k = 0; k < 4; k++) {
+				int a = Segments[sg].verts[Side_to_verts[sd][k]], b = Segments[sg].verts[Side_to_verts[sd][(k + 1) & 3]];
+				if (a == b || a < 0 || b < 0 || a >= adj_nvert || b >= adj_nvert) continue;
+				add_adj(a, b); add_adj(b, a);
+			}
+	adj_level = Current_level_num; adj_nseg = Num_segments;
+	return 1;
+}
+static d3 edge_mid(int A, int B)
+{
+	d3 a = vtx(A), b = vtx(B), ab = dsub(b, a), ta, tb, m;
+	double len = dmag(ab), cmin = cos(curve_deg * 3.14159265358979 / 180.0), best;
+	int k, haveA = 0, haveB = 0;
+	m = dsc(dadd(a, b), 0.5);
+	if (len < 1e-6) return m;
+	ab = dsc(ab, 1.0 / len);
+	best = cmin;
+	for (k = 0; k < NAdj[A]; k++) {	/* Z - A - B */
+		int z = Adj[A * ADJ + k];
+		d3 dz;
+		double cs;
+		if (z == B) continue;
+		dz = dsub(a, vtx(z));
+		if (dmag(dz) < 1e-6) continue;
+		cs = ddot(dnorm(dz), ab);
+		if (cs >= best) { best = cs; ta = dnorm(dsub(b, vtx(z))); haveA = 1; }
+	}
+	best = cmin;
+	for (k = 0; k < NAdj[B]; k++) {	/* A - B - C */
+		int cc = Adj[B * ADJ + k];
+		d3 dc;
+		double cs;
+		if (cc == A) continue;
+		dc = dsub(vtx(cc), b);
+		if (dmag(dc) < 1e-6) continue;
+		cs = ddot(dnorm(dc), ab);
+		if (cs >= best) { best = cs; tb = dnorm(dsub(vtx(cc), a)); haveB = 1; }
+	}
+	if (!haveA && !haveB) return m;
+	if (haveA) ta = dsc(ta, len);
+	if (haveB) tb = dsc(tb, len);
+	if (!haveA) ta = dsub(dsc(dsub(b, a), 2.0), tb);	/* parabola: tA + tB = 2 (B - A) */
+	if (!haveB) tb = dsub(dsc(dsub(b, a), 2.0), ta);
+	return dadd(m, dsc(dsub(ta, tb), 0.125));	/* Hermite at 1/2 */
+}
+static void to_view(d3 w, v3 *o)
+{
+	g3s_point pt;
+	vms_vector v;
+	v.x = (fix)floor(w.x * 65536.0 + 0.5); v.y = (fix)floor(w.y * 65536.0 + 0.5); v.z = (fix)floor(w.z * 65536.0 + 0.5);
+	g3_rotate_point(&pt, &v);
+	o->x = pt.x / 65536.0; o->y = pt.y / 65536.0; o->z = pt.z / 65536.0;
+}
+/* the side's grid: corners as Parallax rotated them, edge midpoints on the curves; 0 = flat */
+static int curved_M(int seg, int side, const v3 *c)
+{
+	int k, v[4], idx = seg * 6 + side, bent = 0;
+	d3 *em;
+	if (!qp_face_curves || !curves_ready() || seg < 0 || seg >= Num_segments) return 0;
+	for (k = 0; k < 4; k++) { v[k] = Segments[seg].verts[Side_to_verts[side][k]]; if (v[k] < 0 || v[k] >= adj_nvert) return 0; }
+	em = &EdgeMid[idx * 4];
+	if (!EdgeOk[idx]) {
+		em[0] = edge_mid(v[0], v[1]); em[1] = edge_mid(v[3], v[2]); em[2] = edge_mid(v[0], v[3]); em[3] = edge_mid(v[1], v[2]);
+		EdgeOk[idx] = 1;
+		{	/* flat after all (every edge midpoint on its chord): mark 2 */
+			d3 c0 = vtx(v[0]), c1 = vtx(v[1]), c2 = vtx(v[2]), c3 = vtx(v[3]);
+			double e = dmag(dsub(em[0], dsc(dadd(c0, c1), 0.5))) + dmag(dsub(em[1], dsc(dadd(c3, c2), 0.5)))
+				+ dmag(dsub(em[2], dsc(dadd(c0, c3), 0.5))) + dmag(dsub(em[3], dsc(dadd(c1, c2), 0.5)));
+			if (e < 0.01) EdgeOk[idx] = 2;
+		}
+	}
+	if (EdgeOk[idx] == 2) return 0;
+	{	/* the corners we were handed must be this side's vertices in Side_to_verts order */
+		v3 a, b;
+		to_view(vtx(v[0]), &a); to_view(vtx(v[2]), &b);
+		if (fabs(a.x - c[0].x) + fabs(a.y - c[0].y) + fabs(a.z - c[0].z) > 0.05
+		 || fabs(b.x - c[2].x) + fabs(b.y - c[2].y) + fabs(b.z - c[2].z) > 0.05) { qp_face_curve_mismatch++; return 0; }
+	}
+	M[0] = c[0]; M[6] = c[1]; M[8] = c[2]; M[2] = c[3];
+	to_view(em[0], &M[3]); to_view(em[1], &M[5]); to_view(em[2], &M[1]); to_view(em[3], &M[7]);
+	for (k = 0; k < 1; k++) {	/* centre: the edges' midpoints doubled minus the corners (bilinear-consistent) */
+		M[4].x = (M[1].x + M[3].x + M[5].x + M[7].x) * 0.5 - (M[0].x + M[2].x + M[6].x + M[8].x) * 0.25;
+		M[4].y = (M[1].y + M[3].y + M[5].y + M[7].y) * 0.5 - (M[0].y + M[2].y + M[6].y + M[8].y) * 0.25;
+		M[4].z = (M[1].z + M[3].z + M[5].z + M[7].z) * 0.5 - (M[0].z + M[2].z + M[6].z + M[8].z) * 0.25;
+	}
+	bent = 1;
+	qp_face_curved++;
+	return bent;
+}
 /* screen length without a square root: max + 0.375 min (within ~7%) */
 static double len2d(const float *a, const float *b)
 {
@@ -570,9 +726,11 @@ static void emit(const v3 *c, double s0, double s1, double t0, double t1, int de
 	if (!split_s && !split_t) {	/* leaf candidate: must be in front and inside the card's coordinate range */
 		int bad = any_near;
 		if (!bad) {	/* grid index col * 3 + row: col along s, row along t */
-			g[0] = c[0]; g[6] = c[1]; g[8] = c[2]; g[2] = c[3];
-			mid(&g[3], &c[0], &c[1]); mid(&g[5], &c[3], &c[2]); mid(&g[1], &c[0], &c[3]); mid(&g[7], &c[1], &c[2]);
-			mid(&g[4], &g[3], &g[5]);
+			{	/* the face's surface over this leaf's (s, t) range */
+				int ci, ri;
+				for (ci = 0; ci < 3; ci++)
+					for (ri = 0; ri < 3; ri++) evalM(s0 + (s1 - s0) * ci * 0.5, t0 + (t1 - t0) * ri * 0.5, &g[ci * 3 + ri]);
+			}
 			for (k = 0; k < 9; k++) project(&g[k], p[k]);
 			projected = 1;
 			for (k = 0; k < 9 && !bad; k++)
@@ -621,27 +779,28 @@ static void emit(const v3 *c, double s0, double s1, double t0, double t1, int de
 		}
 	}
 	if (split_s || split_t) {
-		v3 ch[4][4], m01, m32, m03, m12, mc;
+		v3 ch[4][4];
 		double cz[4], cs0[4], cs1[4], ct0[4], ct1[4], sm = (s0 + s1) * 0.5, tm = (t0 + t1) * 0.5;
 		int nch, a, b, order[4];
 		qp_face_splits++;
 		if (split_s && split_t) {
-			mid(&m01, &c[0], &c[1]); mid(&m32, &c[3], &c[2]); mid(&m03, &c[0], &c[3]); mid(&m12, &c[1], &c[2]); mid(&mc, &m01, &m32);
-			ch[0][0] = c[0]; ch[0][1] = m01; ch[0][2] = mc; ch[0][3] = m03; cs0[0] = s0; cs1[0] = sm; ct0[0] = t0; ct1[0] = tm;
-			ch[1][0] = m01; ch[1][1] = c[1]; ch[1][2] = m12; ch[1][3] = mc; cs0[1] = sm; cs1[1] = s1; ct0[1] = t0; ct1[1] = tm;
-			ch[2][0] = mc; ch[2][1] = m12; ch[2][2] = c[2]; ch[2][3] = m32; cs0[2] = sm; cs1[2] = s1; ct0[2] = tm; ct1[2] = t1;
-			ch[3][0] = m03; ch[3][1] = mc; ch[3][2] = m32; ch[3][3] = c[3]; cs0[3] = s0; cs1[3] = sm; ct0[3] = tm; ct1[3] = t1;
+			cs0[0] = s0; cs1[0] = sm; ct0[0] = t0; ct1[0] = tm;
+			cs0[1] = sm; cs1[1] = s1; ct0[1] = t0; ct1[1] = tm;
+			cs0[2] = sm; cs1[2] = s1; ct0[2] = tm; ct1[2] = t1;
+			cs0[3] = s0; cs1[3] = sm; ct0[3] = tm; ct1[3] = t1;
 			nch = 4;
 		} else if (split_s) {
-			mid(&m01, &c[0], &c[1]); mid(&m32, &c[3], &c[2]);
-			ch[0][0] = c[0]; ch[0][1] = m01; ch[0][2] = m32; ch[0][3] = c[3]; cs0[0] = s0; cs1[0] = sm; ct0[0] = t0; ct1[0] = t1;
-			ch[1][0] = m01; ch[1][1] = c[1]; ch[1][2] = c[2]; ch[1][3] = m32; cs0[1] = sm; cs1[1] = s1; ct0[1] = t0; ct1[1] = t1;
+			cs0[0] = s0; cs1[0] = sm; ct0[0] = t0; ct1[0] = t1;
+			cs0[1] = sm; cs1[1] = s1; ct0[1] = t0; ct1[1] = t1;
 			nch = 2;
 		} else {
-			mid(&m03, &c[0], &c[3]); mid(&m12, &c[1], &c[2]);
-			ch[0][0] = c[0]; ch[0][1] = c[1]; ch[0][2] = m12; ch[0][3] = m03; cs0[0] = s0; cs1[0] = s1; ct0[0] = t0; ct1[0] = tm;
-			ch[1][0] = m03; ch[1][1] = m12; ch[1][2] = c[2]; ch[1][3] = c[3]; cs0[1] = s0; cs1[1] = s1; ct0[1] = tm; ct1[1] = t1;
+			cs0[0] = s0; cs1[0] = s1; ct0[0] = t0; ct1[0] = tm;
+			cs0[1] = s0; cs1[1] = s1; ct0[1] = tm; ct1[1] = t1;
 			nch = 2;
+		}
+		for (a = 0; a < nch; a++) {	/* corners on the face's surface (flat faces: the old midpoints) */
+			evalM(cs0[a], ct0[a], &ch[a][0]); evalM(cs1[a], ct0[a], &ch[a][1]);
+			evalM(cs1[a], ct1[a], &ch[a][2]); evalM(cs0[a], ct1[a], &ch[a][3]);
 		}
 		for (a = 0; a < nch; a++) { cz[a] = ch[a][0].z + ch[a][1].z + ch[a][2].z + ch[a][3].z; order[a] = a; }
 		for (a = 0; a < nch; a++)	/* far first */
@@ -724,6 +883,7 @@ int qp_face(int seg, int side, int slot, int nv, g3s_point **pl, const g3s_uvl *
 			clear_req = 0;
 		}
 		F = f;
+		if (!(nv == 4 && slot == 0 && curved_M(seg, side, c))) set_flat_M(c);
 		emit(c, 0, 1, 0, 1, 0);
 		qp_face_total++;
 		qp_face_cyc += nvd_rdtsc() - t0;
@@ -762,6 +922,7 @@ void qp_face_flush(void)
 		cx0 = rf->clip[0]; cy0 = rf->clip[1]; cx1 = rf->clip[2]; cy1 = rf->clip[3];
 		memcpy(K, rf->K, sizeof(K)); F = rf->f;
 		rf->leaf0 = nrl;
+		set_flat_M(rf->c);
 		emit(rf->c, 0, 1, 0, 1, 0);
 		rf->nleaf = nrl - rf->leaf0;
 		if (!rf->nleaf) qp_face_hidden_faces++;
@@ -830,6 +991,7 @@ static void obj_piece(const g3s_point *a, const g3s_point *b, const g3s_point *c
 	ObjF.W = pow2_at_least(su > lu ? su : lu, 4, 256);
 	ObjF.H = pow2_at_least(sv > lv ? sv : lv, 4, 256);
 	F = &ObjF;
+	set_flat_M(cv);
 	{
 		long e0 = qp_face_emits;
 		emit(cv, 0, 1, 0, 1, 0);
