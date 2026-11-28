@@ -59,6 +59,9 @@ typedef struct {
 } nvd_stats;
 double nvd_rdtsc(void);		/* CPU cycle counter (Pentium RDTSC), as a double */
 extern nvd_stats Nvd;
+extern unsigned long nvd_fifo_reads, nvd_fifo_full, nvd_fifo_spins, nvd_texdw;	/* NV1 texel loops, whole run (nvdev.c) */
+extern double nvd_fifo_bytes, nvd_expand_cyc;
+extern int nvd_expand_time;	/* -nvexpandtime */
 
 /* hw: 1 = NV1 (needs QP_NV1 build and a window), 0 = SIM. single: NV1 single-buffered (no vsync
    cap, tears; for measuring). Returns 0 on failure (and says why in quadpyro.log). */

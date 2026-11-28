@@ -52,6 +52,13 @@ static int ds_open(void)
 		hr = IDirectSoundBuffer_SetFormat(prim, &f);
 		qp_log("qpsound: DirectSound up; primary 22050 Hz 16-bit stereo: %s\n", hr == DS_OK ? "set" : "refused (device default)");
 	} else qp_log("qpsound: DirectSound up (no primary buffer access)\n");
+	{	/* emulated (no DirectSound driver for the board: Windows mixes every voice on the CPU) or a driver */
+		DSCAPS c;
+		memset(&c, 0, sizeof(c)); c.dwSize = sizeof(c);
+		if (IDirectSound_GetCaps(ds, &c) == DS_OK)
+			qp_log("qpsound: caps: %s, flags %08lx, hw mixing buffers %lu, free %lu\n", (c.dwFlags & DSCAPS_EMULDRIVER) ? "EMULATED (CPU mixing)" : "driver", (unsigned long)c.dwFlags, (unsigned long)c.dwMaxHwMixingAllBuffers, (unsigned long)c.dwFreeHwMixingAllBuffers);
+		else qp_log("qpsound: GetCaps failed\n");
+	}
 	return 1;
 }
 

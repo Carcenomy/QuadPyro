@@ -64,7 +64,10 @@ PATCHES = [
     ('MAIN/NETWORK.H', 'int network_endlevel_poll2(', 'void network_endlevel_poll2(', 1),
     # ---- -qpendlevel (src/d1/qpexit.c): level 1 at once, then the end-level sequence (timing the exit scene) ----
     ('MAIN/INFERNO.C', 'if (qp_view_main()) exit(0);', 'if (qp_view_main()) exit(0);\n\tif (qp_endlevel_test()) StartNewGame(1);\t/* qp */', 1),
-    ('MAIN/GAME.C', '\tstatic int desc_dead_countdown=100;   /*  used if player shouldn\'t be playing */\n', '\tstatic int desc_dead_countdown=100;   /*  used if player shouldn\'t be playing */\n\tqp_endlevel_tick();\t/* qp: -qpendlevel */\n', 1),
+    ('MAIN/GAME.C', '\tstatic int desc_dead_countdown=100;   /*  used if player shouldn\'t be playing */\n', '\tstatic int desc_dead_countdown=100;   /*  used if player shouldn\'t be playing */\n\tqp_endlevel_tick();\t/* qp: -qpendlevel */\n\tqp_mark(0);\t/* qp: frame split */\n', 1),
+    ('MAIN/GAME.C', '\t\tif (RenderFlag) {\n\t\t\tif (force_cockpit_redraw) {', '\t\tqp_mark(1);\t/* qp */\n\t\tif (RenderFlag) {\n\t\t\tif (force_cockpit_redraw) {', 1),
+    ('MAIN/GAME.C', '\t\t\tgame_render_frame();\n', '\t\t\tgame_render_frame();\n\t\t\tqp_mark(2);\t/* qp */\n', 1),
+    ('MAIN/GAME.C', '\t\tdigi_sync_sounds();\n', '\t\tqp_mark(3);\t/* qp */\n\t\tdigi_sync_sounds();\n\t\tqp_mark(4);\t/* qp */\n', 1),
     ('MAIN/GAMESEQ.C', '\tif (!(Game_mode & GM_MULTI)) {\n\t\tdo_briefing_screens(level_num);', '\tif (!(Game_mode & GM_MULTI) && !qp_endlevel_test()) {\t/* qp: no briefing for -qpendlevel */\n\t\tdo_briefing_screens(level_num);', 1),
     # ---- the end-level terrain as curved patches (src/d1/qpterr.c) ----
     ('MAIN/TERRAIN.C', 'void render_mine(int start_seg_num,fix eye_offset);', 'void render_mine(int start_seg_num,fix eye_offset);\nint qp_terrain(vms_vector *org_point, int org_2dx, int org_2dy);\t/* qp: qpterr.c */', 1),

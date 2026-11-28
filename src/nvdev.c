@@ -17,6 +17,14 @@
 #include "qp.h"
 
 nvd_stats Nvd;
+/* FIFO instrumentation (qpprof), whole run: free-count reads the texel loops make when their cached
+   count runs out (reads), how many found the FIFO full (full: the card is behind the CPU), the bytes
+   free they saw, and the extra polls while it stayed full (spins, ~0.33 us each); texel DWORDs sent.
+   -nvexpandtime: each patch's texels first run through the same loops into RAM (no FIFO reads), timed
+   as expand_cyc and left out of submit_cyc: the CPU's share of streaming, apart from the card's. */
+unsigned long nvd_fifo_reads, nvd_fifo_full, nvd_fifo_spins, nvd_texdw;
+double nvd_fifo_bytes, nvd_expand_cyc;
+int nvd_expand_time;
 static int scr_w, scr_h, use_hw;
 static int clip_x0, clip_y0, clip_x1, clip_y1;	/* current clip, exclusive (as recorded) */
 static int dclip_x0, dclip_y0, dclip_x1, dclip_y1;	/* the clip the simulator draws with (as replayed) */
@@ -230,6 +238,9 @@ static int nv_free(volatile NvSubchannel *subch)
 }
 
 static void nv_wait(volatile NvSubchannel *subch, int bytes) { while (nv_free(subch) < bytes) ; }
+static int g_dry;
+static volatile V032 drybuf[32];
+#define FREE_WAIT() do { if (avail < 4) { if (g_dry) avail = 124; else { avail = nv_free(subch); nvd_fifo_reads++; nvd_fifo_bytes += avail; 	if (avail < 4) { nvd_fifo_full++; do { avail = nv_free(subch); nvd_fifo_spins++; } while (avail < 4); } } } } while (0)
 
 /* ---- triple buffering (opt-in, -triple) ----
    NVLIB's double buffer is ITV(0) and ITV(1) on video switch VSW(0); the context ordinal selects the
@@ -430,7 +441,7 @@ static void nv_texels_lit(volatile NvSubchannel *subch, volatile V032 *color, co
 		int n = t->w >> 1;
 		while (n > 0) {
 			int k, i;
-			if (avail < 4) { do avail = nv_free(subch); while (avail < 4); }
+			FREE_WAIT();
 			k = avail >> 2;
 			if (k > n) k = n;
 			if (k > 27) k = 27;
@@ -465,7 +476,7 @@ static void nv_texels_map(volatile NvSubchannel *subch, volatile V032 *color, co
 		int n = t->w >> 1;
 		while (n > 0) {
 			int k, i;
-			if (avail < 4) { do avail = nv_free(subch); while (avail < 4); }
+			FREE_WAIT();
 			k = avail >> 2;
 			if (k > n) k = n;
 			if (k > 27) k = 27;
@@ -500,7 +511,7 @@ static void nv_texels_uv(volatile NvSubchannel *subch, volatile V032 *color, con
 		int n = t->w >> 1;
 		while (n > 0) {
 			int k, i;
-			if (avail < 4) { do avail = nv_free(subch); while (avail < 4); }
+			FREE_WAIT();
 			k = avail >> 2;
 			if (k > n) k = n;
 			if (k > 27) k = 27;
@@ -543,7 +554,7 @@ static void nv_texels(volatile NvSubchannel *subch, volatile V032 *color, const 
 		int n = rowdw;
 		while (n > 0) {
 			int k, i;
-			if (avail < 4) { do avail = nv_free(subch); while (avail < 4); }
+			FREE_WAIT();
 			k = avail >> 2;
 			if (k > n) k = n;
 			if (k > 27) k = 27;	/* windows 28..31 measured 2-9% slower (nearly empty FIFO waits) */
@@ -593,6 +604,13 @@ static void hw_patch(const nvtexref *t, const float (*p)[2], int npts, int alpha
 {
 	volatile NvSubchannel *subch = &nvio.channel->subchannel[0];
 	int i, in12d4 = 1;
+	nvd_texdw += (unsigned long)(t->w >> 1) * t->h;
+	if (nvd_expand_time) {	/* the CPU side alone: the same loops into RAM */
+		double c0 = nvd_rdtsc(), d;
+		g_dry = 1; nv_texels(subch, drybuf, t); g_dry = 0;
+		d = nvd_rdtsc() - c0;
+		nvd_expand_cyc += d; Nvd.submit_cyc -= d;
+	}
 	for (i = 0; i < npts; i++)
 		if (p[i][0] < -2040.0f || p[i][0] > 2040.0f || p[i][1] < -2040.0f || p[i][1] > 2040.0f) in12d4 = 0;	/* S12.4 range */
 	wait_switch();

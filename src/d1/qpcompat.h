@@ -92,7 +92,8 @@ extern int qp_dac_flashing;	/* qpplat.c */
 int qp_view_main(void);	/* qpview.c: -qpview, the model viewer */
 int qp_endlevel_test(void);	/* qpexit.c: -qpendlevel */
 void qp_endlevel_tick(void);
-void qp_title_nv1(void);	/* qptitle.c: our title card (NV1 sphere) */
+void qp_title_nv1(void);
+void qp_mark(int b);	/* qpnv.c: frame split (GameLoop) */	/* qptitle.c: our title card (NV1 sphere) */
 void qp_clear_3d_canvas(void);	/* qpover.c */
 struct _grs_canvas;
 void qp_model_picture(struct _grs_canvas *temp, struct _grs_canvas *dest);	/* qpover.c */

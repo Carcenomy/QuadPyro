@@ -134,6 +134,7 @@ static void nv_open(void)
 	if ((t = FindArg("-nvtrimtex")) != 0 && Args[t + 1]) qp_face_set_trim_tex(atof(Args[t + 1]));	/* trims must save this many texels */	/* flashes in the 3D window only */	/* Parallax's asm model interpreter (qpinterp.c: the C one) */	/* stage timings of the wall path (timedemo line) */	/* flat walls' grids evaluated point by point */	/* robots through the walls' full path */
 	if ((t = FindArg("-nvcurvedeg")) != 0 && Args[t + 1]) qp_face_set_curve_deg(atof(Args[t + 1]));
 	if ((t = FindArg("-nvshot")) != 0 && Args[t + 1]) shot_parse(Args[t + 1]);
+	if (FindArg("-nvexpandtime")) nvd_expand_time = 1;	/* time the texel loops into RAM first (CPU share of streaming) */
 	if (FindArg("-nvflat")) qp_face_on = 0;	/* faces through Parallax's clipper as flat fans (stage 1) */
 	if (FindArg("-nvnosubmit")) qp_face_nosubmit = 1;
 	if (FindArg("-nvocc")) qp_face_occ = 1;	/* record the frame, drop pieces covered by later faces */
@@ -243,6 +244,19 @@ void qp_pump(void)
 	in_pump = 0;
 }
 
+/* frame split (GAME.C GameLoop, d1patches.py): qp_mark(b) charges the cycles since the last mark to
+   bucket b: 0 after the sounds (physics, AI, the rest of the game loop), 1 before the render (player
+   stats, palette, cloak), 2 game_render_frame (Parallax's render with our walls and models), 3
+   calc_frame_time and ReadControls (the NV1 frame: overlay, flip; the timer), 4 digi_sync_sounds */
+double qp_mark_cyc[5];
+void qp_mark(int b)
+{
+	static double last;
+	double t = nvd_rdtsc();
+	if (last > 0 && b >= 0 && b < 5) qp_mark_cyc[b] += t - last;
+	last = t;
+}
+
 /* play profile: one line every ~2 s of 3D frames (d1err.log), per-frame averages over that window */
 extern double qp_face_cyc, qp_ov_cyc, qp_spr_texels;	/* qpface.c, qpover.c */
 extern long qp_spr_total, qp_obj_polys, qp_face_copied;
@@ -277,6 +291,18 @@ static void prof_frame(void)
 			nv_frame, n / secs, w_max, mhz > 0 ? c_face / (mhz * 1000.0) / n : 0.0, mhz > 0 ? c_ov / (mhz * 1000.0) / n : 0.0, mhz > 0 ? c_sub / (mhz * 1000.0) / n : 0.0,
 			wait / n, tex / n, (double)pq / n, (double)pb / n, fill / n, (double)objs / n, (double)sprn / n, flashes,
 			mhz > 0 ? (qp_obj_cyc - base_ocyc) / (mhz * 1000.0) / n : 0.0, mhz > 0 ? (qp_obj_sub_cyc - base_osub) / (mhz * 1000.0) / n : 0.0, (double)(qp_face_copied - base_cop) / n, qp_face_density());
+		{	/* second line: the frame split and the FIFO (is the card behind the CPU while texels stream?) */
+			static double bm[5], bfb, bex;
+			static unsigned long bfr, bff, bfs, bdw;
+			double k = mhz > 0 ? 1.0 / (mhz * 1000.0) / n : 0.0, fr = (double)(nvd_fifo_reads - bfr);
+			int i;
+			fprintf(stderr, "qpprof2: frame %d | per frame: game_ms %.2f prerender_ms %.2f render_ms %.2f frame_flip_ms %.2f sound_ms %.2f | fifo_reads %.1f fifo_full_pct %.1f fifo_free_avg %.1f fifo_spins %.1f tex_dwords %.0f expand_ms %.2f%s%s",
+				nv_frame, (qp_mark_cyc[0] - bm[0]) * k, (qp_mark_cyc[1] - bm[1]) * k, (qp_mark_cyc[2] - bm[2]) * k, (qp_mark_cyc[3] - bm[3]) * k, (qp_mark_cyc[4] - bm[4]) * k,
+				fr / n, fr > 0 ? 100.0 * (nvd_fifo_full - bff) / fr : 0.0, fr > 0 ? (nvd_fifo_bytes - bfb) / fr : 0.0, (double)(nvd_fifo_spins - bfs) / n, (double)(nvd_texdw - bdw) / n,
+				(nvd_expand_cyc - bex) * k, nvd_expand_time ? " (expandtime on)" : "", "\n");
+			for (i = 0; i < 5; i++) bm[i] = qp_mark_cyc[i];
+			bfr = nvd_fifo_reads; bff = nvd_fifo_full; bfs = nvd_fifo_spins; bfb = nvd_fifo_bytes; bdw = nvd_texdw; bex = nvd_expand_cyc;
+		}
 		base_ocyc = qp_obj_cyc; base_osub = qp_obj_sub_cyc; base_cop = qp_face_copied;
 		base_face = qp_face_cyc; base_ov = qp_ov_cyc; base_sub = qp_nv_submit_cyc; base_tex = qp_nv_texels; base_fill = qp_nv_fill; base_wait = qp_nv_wait_total;
 		base_pq = qp_nv_qp; base_pb = qp_nv_bp; base_obj = qp_obj_polys; base_sprn = qp_spr_total;
