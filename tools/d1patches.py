@@ -62,6 +62,13 @@ PATCHES = [
     # Same fix as d1bench.
     ('LIB/NETWORK.H', 'int network_endlevel_poll2(', 'void network_endlevel_poll2(', 1),
     ('MAIN/NETWORK.H', 'int network_endlevel_poll2(', 'void network_endlevel_poll2(', 1),
+    # ---- -qpendlevel (src/d1/qpexit.c): level 1 at once, then the end-level sequence (timing the exit scene) ----
+    ('MAIN/INFERNO.C', 'if (qp_view_main()) exit(0);', 'if (qp_view_main()) exit(0);\n\tif (qp_endlevel_test()) StartNewGame(1);\t/* qp */', 1),
+    ('MAIN/GAME.C', '\tstatic int desc_dead_countdown=100;   /*  used if player shouldn\'t be playing */\n', '\tstatic int desc_dead_countdown=100;   /*  used if player shouldn\'t be playing */\n\tqp_endlevel_tick();\t/* qp: -qpendlevel */\n', 1),
+    ('MAIN/GAMESEQ.C', '\tif (!(Game_mode & GM_MULTI)) {\n\t\tdo_briefing_screens(level_num);', '\tif (!(Game_mode & GM_MULTI) && !qp_endlevel_test()) {\t/* qp: no briefing for -qpendlevel */\n\t\tdo_briefing_screens(level_num);', 1),
+    # ---- the end-level terrain as curved patches (src/d1/qpterr.c) ----
+    ('MAIN/TERRAIN.C', 'void render_mine(int start_seg_num,fix eye_offset);', 'void render_mine(int start_seg_num,fix eye_offset);\nint qp_terrain(vms_vector *org_point, int org_2dx, int org_2dy);\t/* qp: qpterr.c */', 1),
+    ('MAIN/TERRAIN.C', '\tmine_tiles_drawn = 0;\t//clear flags', 'if (qp_terrain(org_point, org_2dx, org_2dy)) { build_light_table(); return; }\t/* qp */\n\tmine_tiles_drawn = 0;\t//clear flags', 1),
 ]
 
 RLE_DECODE_C = '''int gr_rle_decode_asm( ubyte * src, ubyte * dest )
@@ -111,7 +118,7 @@ REGEX = [
      '\t\tif (Newdemo_state == ND_STATE_PLAYBACK) Function_mode = FMODE_GAME;\n\t} else if (Auto_demo)\t{\n'
      '\t\tnewdemo_start_playback("DESCENT.DEM");', 1),
     ('MAIN/INFERNO.C', r'if \(!Auto_demo\) \t\{\n\t\tkey_flush\(\);\n\t\tRegisterPlayer\(\);',
-     'if (!Auto_demo && !qp_timedemo_name() && !FindArg("-qpview")) \t{	/* qp: no pilot prompt when timing or viewing models, as for -autodemo */\n\t\tkey_flush();\n\t\tRegisterPlayer();', 1),
+     'if (!Auto_demo && !qp_timedemo_name() && !FindArg("-qpview") && !FindArg("-qpendlevel")) \t{	/* qp: no pilot prompt when timing or viewing models, as for -autodemo */\n\t\tkey_flush();\n\t\tRegisterPlayer();', 1),
     ('MAIN/NEWDEMO.C', r'if \(\(playback_style == NORMAL_PLAYBACK\) && \(NewdemoFrameCount > 10\)\)',
      'if (!qp_timedemo_on && (playback_style == NORMAL_PLAYBACK) && (NewdemoFrameCount > 10))	/* qp */', 2),
     ('MAIN/NEWDEMO.C', r'^(void newdemo_stop_playback\(\)\s*\{)', r'\1\n\tqp_timedemo_end();	/* qp: report and exit when timing */', 1),
