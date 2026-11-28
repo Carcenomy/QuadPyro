@@ -28,7 +28,8 @@ void qp_fatal(const char *fmt, ...) { va_list a; va_start(a, fmt); vfprintf(stde
 void *qp_alloc(size_t n) { void *p = calloc(1, n ? n : 1); if (!p) qp_fatal("qpnv: out of memory (%u)\n", (unsigned)n); return p; }
 
 static int nv_up, nv_dump = -1;
-int nv_frame;	/* qpface.c logs it */
+int nv_frame;	/* 3D frames (qpface.c logs it; -nvshot counts it) */
+int qp_nv_flips;	/* every flip, 3D or 2D-only (qpover.c: which buffer is the back one) */
 extern int qp_face_on, qp_face_nosubmit;	/* qpface.c */
 void qp_face_canvas_clip(void);
 void qp_face_tri(const float (*p)[2], unsigned col);
@@ -48,10 +49,51 @@ static void nv_close(void) { if (nv_up) nvd_shutdown(); nv_up = 0; }
 /* qpplat.c's crash handler: the NV1 must be closed on every exit path */
 void qp_nv_crash_close(void) { nv_close(); }
 
+void key_handler_qp(unsigned char qp_sc);	/* BIOS/KEY.C: Parallax's int 9 handler, fed one byte at a time */
+extern int qp_timedemo_on;	/* qptdemo.c */
 static LRESULT CALLBACK nv_wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
 {
-	if (m == WM_SETCURSOR) { SetCursor(NULL); return TRUE; }
+	switch (m) {
+	case WM_SETCURSOR: SetCursor(NULL); return TRUE;
+	case WM_KEYDOWN: case WM_KEYUP: case WM_SYSKEYDOWN: case WM_SYSKEYUP: {
+		/* the PC keyboard's set-1 bytes, as the int 9 handler read them from port 0x60: an E0 prefix
+		   for extended keys, then the scancode, | 0x80 on release; Windows' repeats are the typematic
+		   repeats KEY.C already handles */
+		unsigned sc = (unsigned)(l >> 16) & 0xff;
+		int up = (m == WM_KEYUP || m == WM_SYSKEYUP);
+		if (!sc) return 0;
+		if (l & (1L << 24)) key_handler_qp(0xe0);
+		key_handler_qp((unsigned char)(sc | (up ? 0x80 : 0)));
+		return 0;	/* Alt / F10 must not open the window menu */
+	}
+	case WM_SYSCHAR: case WM_CHAR: return 0;
+	case WM_SYSCOMMAND:
+		if ((w & 0xfff0) == SC_KEYMENU || (w & 0xfff0) == SC_SCREENSAVE || (w & 0xfff0) == SC_MONITORPOWER) return 0;
+		break;
+	case WM_CLOSE: return 0;	/* the game quits through its own menu */
+	}
 	return DefWindowProcA(h, m, w, l);
+}
+
+/* the game's window: the NV1 build's fullscreen popup; the SIM build a hidden one (DirectSound) */
+HWND qp_main_window(void)
+{
+	WNDCLASSA wc;
+	if (nv_wnd) return nv_wnd;
+	memset(&wc, 0, sizeof(wc));
+	wc.lpfnWndProc = nv_wndproc; wc.hInstance = GetModuleHandle(NULL); wc.lpszClassName = "QuadPyroD1";
+	wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
+	RegisterClassA(&wc);
+#ifdef QP_NV1
+	nv_wnd = CreateWindowA("QuadPyroD1", "QuadPyro Descent", WS_POPUP | WS_VISIBLE, 0, 0, 640, 480, NULL, NULL, wc.hInstance, NULL);
+	if (!nv_wnd) qp_fatal("qpnv: no window\n");
+	ShowCursor(FALSE);
+	SetForegroundWindow(nv_wnd);
+	SetFocus(nv_wnd);
+#else
+	nv_wnd = CreateWindowA("QuadPyroD1", "QuadPyro Descent (SIM)", WS_POPUP, 0, 0, 64, 48, NULL, NULL, wc.hInstance, NULL);
+#endif
+	return nv_wnd;
 }
 
 static void nv_open(void)
@@ -59,20 +101,9 @@ static void nv_open(void)
 	int t;
 	if (nv_up) return;
 #ifdef QP_NV1
-	{	/* the NV1 build: fullscreen 640x480 popup over the 640x480x16 desktop */
-		WNDCLASSA wc;
-		memset(&wc, 0, sizeof(wc));
-		wc.lpfnWndProc = nv_wndproc; wc.hInstance = GetModuleHandle(NULL); wc.lpszClassName = "QuadPyroD1";
-		wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
-		RegisterClassA(&wc);
-		nv_wnd = CreateWindowA("QuadPyroD1", "QuadPyro Descent", WS_POPUP | WS_VISIBLE, 0, 0, 640, 480, NULL, NULL, wc.hInstance, NULL);
-		if (!nv_wnd) qp_fatal("qpnv: no window\n");
-		ShowCursor(FALSE);
-		SetFocus(nv_wnd);
-	}
+	qp_main_window();	/* the NV1 build: fullscreen 640x480 popup over the 640x480x16 desktop */
 	if (!nvd_init(nv_wnd, 640, 480, 1, 0)) qp_fatal("qpnv: nvd_init (NV1) failed\n");
 #else
-	(void)nv_wndproc;
 	if (!nvd_init(NULL, 640, 480, 0, 0)) qp_fatal("qpnv: nvd_init failed\n");
 #endif
 	nv_up = 1;
@@ -161,21 +192,50 @@ static void shot(int f)
 #endif
 }
 
+static DWORD last_3d_flip, last_present;
+static int in_pump;
+static void pump_messages(void)
+{
+	MSG msg;
+	while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) DispatchMessageA(&msg);	/* no TranslateMessage: KEY.C makes its own characters */
+}
+/* Parallax's waiting loops (KEY.C's key_inkey / key_checkch / key_getch ..., the VGA retrace wait,
+   the timer) call this: Windows messages (the keyboard) are taken, and while no 3D frame has been
+   drawn for a while (title screens, menus, briefings, scores) the 320x200 screen is shown through the
+   2D layer at up to ~35 Hz. */
+void qp_pump(void)
+{
+	DWORD now;
+	if (in_pump) return;
+	in_pump = 1;
+	now = GetTickCount();
+	if (!nv_up) nv_open();
+	pump_messages();
+	if (nv_up && now - last_3d_flip > 120 && now - last_present >= 28) {
+		last_present = now;
+		qp_face_newframe();	/* no 3D this frame: the whole screen is 2D */
+		qp_overlay();
+		nvd_flip();
+		qp_nv_flips++;
+		nvd_begin_frame();
+	}
+	in_pump = 0;
+}
+
 /* frame boundary (called once per game frame, from calc_frame_time via the timedemo hook) */
 void qp_nv_frame(void)
 {
 	if (!nv_up) { nv_open(); return; }
-	{
-		MSG msg;
-		while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessageA(&msg); }
-		if (GetAsyncKeyState(VK_ESCAPE) & 0x8000) {	/* until the DirectInput feed: Esc aborts */
-			fprintf(stderr, "qpnv: Esc: aborted at frame %d\n", nv_frame);
-			exit(2);	/* atexit: NvClose */
-		}
+	pump_messages();
+	if (qp_timedemo_on && (GetAsyncKeyState(VK_ESCAPE) & 0x8000)) {	/* a timedemo: Esc aborts it */
+		fprintf(stderr, "qpnv: Esc: aborted at frame %d\n", nv_frame);
+		exit(2);	/* atexit: NvClose */
 	}
+	last_3d_flip = GetTickCount();
 	qp_face_flush();	/* the recorded frame: occlusion, then everything in Parallax's order */
 	qp_overlay();	/* cockpit, gauges, HUD over the 3D (qpover.c) */
 	nvd_flip();
+	qp_nv_flips++;
 	if (nv_frame == nv_dump) {
 		nvd_write_bmp("nvframe.bmp");
 		fprintf(stderr, "qpnv: frame %d written to nvframe.bmp\n", nv_frame);
@@ -245,7 +305,13 @@ static void fan(grs_bitmap *bm, int n, g3s_point **v, int lit)
 
 int qp_obj_poly(grs_bitmap *bm, int n, g3s_point **v);	/* qpface.c */
 void qp_nv_tmap(grs_bitmap *bm, int n, g3s_point **v) { if (nv_up && qp_obj_poly(bm, n, v)) return; fan(bm, n, v, !(bm->bm_flags & BM_FLAG_NO_LIGHTING)); }
-void qp_nv_flat(grs_bitmap *bm, int n, g3s_point **v) { fan(bm, n, v, 1); }
+extern int Gr_scanline_darkening_level;	/* 2D/SCANLINE.C: below GR_FADE_LEVELS, OBJECT.C is drawing a cloaked object */
+int qp_obj_darken(int n, g3s_point **v, int level);	/* qpface.c */
+void qp_nv_flat(grs_bitmap *bm, int n, g3s_point **v)
+{
+	if (nv_up && Gr_scanline_darkening_level < GR_FADE_LEVELS && qp_obj_darken(n, v, Gr_scanline_darkening_level)) return;
+	fan(bm, n, v, 1);
+}
 
 /* gr_upoly_tmap: flat polygon in the canvas colour; vert = nverts (x, y) fix pairs, canvas space */
 void qp_nv_upoly(int n, int *vert)

@@ -80,6 +80,7 @@ void qp_enable(void);
 /* BIOS/KEY.C's keyboard interrupt handler, as a function fed one raw set-1 scancode byte at a time
    (0xE0 / 0xE1 prefixes included) by our input layer */
 void key_handler_qp(unsigned char qp_sc);
+void qp_pump(void);	/* qpnv.c */
 
 /* timedemo (qptdemo.c) */
 extern int qp_timedemo_on;

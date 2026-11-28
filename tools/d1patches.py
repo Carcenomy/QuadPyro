@@ -14,10 +14,18 @@ Force-included into every file: src/d1/qpcompat.h (DOS keywords, REGS/int386 tha
 """
 
 PATCHES = [
+    # ---- sound: HMI's WORD is unsigned (DIGI.C tests handles against 0xffff and _MAX_VOICES) ----
+    ('LIB/NO_SOS.H', 'typedef short WORD;', 'typedef unsigned short WORD;	/* qp: HMI\'s WORD */', 1),
+    ('MAIN/DIGI.C', '#include "no_sos.h" //Added by KRB', '#include "no_sos.h" //Added by KRB\n#include "qpsos.h"	/* qp: the SOS calls DIGI.C makes */', 1),
     # ---- BIOS/KEY.C: Parallax's keyboard code kept; its int 9 handler becomes a function our input
     # layer feeds raw scancode bytes (DirectInput keyboard codes are set-1 scancodes). Only the
     # hardware access goes: port 0x60 read, port 0x61/PIC acknowledge, BIOS data area, vector hooks.
     ('BIOS/KEY.C', 'void __interrupt __far key_handler()', 'void key_handler(unsigned char qp_sc)', 1),
+    ('BIOS/KEY.C', 'int key_checkch()\n{', 'int key_checkch()\n{\n\tint qp_pumped = (qp_pump(), 0);	/* qp: Windows messages (the keyboard) and the 2D screen */', 1),
+    ('BIOS/KEY.C', 'int key_inkey()\n{', 'int key_inkey()\n{\n\tint qp_pumped = (qp_pump(), 0);	/* qp: Windows messages (the keyboard) and the 2D screen */', 1),
+    ('BIOS/KEY.C', 'int key_inkey_time(fix * time)\n{', 'int key_inkey_time(fix * time)\n{\n\tint qp_pumped = (qp_pump(), 0);	/* qp: Windows messages (the keyboard) and the 2D screen */', 1),
+    ('BIOS/KEY.C', 'int key_peekkey()\n{', 'int key_peekkey()\n{\n\tint qp_pumped = (qp_pump(), 0);	/* qp: Windows messages (the keyboard) and the 2D screen */', 1),
+    ('BIOS/KEY.C', 'int key_getch()\n{', 'int key_getch()\n{\n\tint qp_pumped = (qp_pump(), 0);	/* qp: Windows messages (the keyboard) and the 2D screen */', 1),
     ('BIOS/KEY.C', 'scancode = inp( 0x60 );', 'scancode = qp_sc;	/* qp: fed by the input layer */', 1),
     ('BIOS/KEY.C', '*(ushort *)0x41a=*(ushort *)0x41c;', '/* qp: no BIOS keyboard buffer */', 2),
     ('BIOS/KEY.C', '*(ubyte *)0x417 = 0;', '', 1),
@@ -47,7 +55,29 @@ RLE_DECODE_C = '''int gr_rle_decode_asm( ubyte * src, ubyte * dest )
 	return (int)dest;
 }'''
 
+def digi_restore(m):
+    """MAIN/DIGI.C after its includes: the released source has the HMI SOS code commented out
+    ("-KRB", 1998: the library could not be published). Restore Parallax's code as it was: drop the
+    bare /* and */ lines that wrap it and the stand-in `return ...;//KRB` lines, un-comment the two
+    one-line link wrappers, and give digi_start_sound back its original signature (kept in a comment).
+    The HMI calls then go to src/d1/qpsos.h + qpsound.c (DirectSound)."""
+    import re as _re
+    t = m.group(0)
+    t = _re.sub(r'^[ \t]*(?:/\*|\*/)[ \t]*\n', '', t, flags=_re.M)
+    t = _re.sub(r'^[ \t]*return[^;\n]*;[ \t]*//[^\n]*KRB[^\n]*\n', '', t, flags=_re.M | _re.I)
+    t = t.replace('\tdigi_total_locks=digi_total_locks;//blah -KRB\n', '')
+    t = t.replace('\t//return digi_link_sound_to_object2(', '\treturn digi_link_sound_to_object2(')
+    t = t.replace('\t//return digi_link_sound_to_pos2(', '\treturn digi_link_sound_to_pos2(')
+    t = t.replace('WORD digi_start_sound(void * sampledata, short soundnum )',
+                  'WORD digi_start_sound(_SOS_START_SAMPLE * sampledata, short soundnum )	/* qp: the original (above) */')
+    t = t.replace('\tif ( (digi_midi_type<1) && (digi_driver_board<1) )',
+                  '\tqp_sound_config();	/* qp: DirectSound is the board (src/d1/qpsound.c) */\n\tif ( (digi_midi_type<1) && (digi_driver_board<1) )')
+    return t
+
+
 REGEX = [
+    # ---- sound: Parallax's DIGI.C restored over the SOS stand-in (src/d1/qpsos.h, qpsound.c) ----
+    ('MAIN/DIGI.C', r'(?<=#include "kconfig.h")\n.*\Z', digi_restore, 1),
     # ---- 2D layer (src/d1/qpover.c): the 3D canvas starts as transparent (255) each frame, so the
     # finished 320x200 screen tells the overlay which pixels are cockpit / HUD and which are 3D
     ('MAIN/GAME.C', r'(\tif \( Game_double_buffer \)\s*\n\t\tgr_set_current_canvas\(&VR_render_sub_buffer\[0\]\);\n\telse\t\{\n\t\tgr_set_current_canvas\(&Screen_3d_window\);\n\t\}\n\n)(\trender_frame\(0\);)',

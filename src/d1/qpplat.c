@@ -40,8 +40,40 @@ fix timer_get_approx_seconds(void) { return timer_get_fixed_secondsX(); }
 void delay(int ms) { Sleep(ms); }
 
 /* ---- ports / interrupt masking (qpcompat.h routes inp, outp, _disable, _enable here) ---- */
-int qp_inp(unsigned port) { (void)port; return 0; }
-int qp_outp(unsigned port, int value) { (void)port; return value; }
+/* The VGA DAC (0x3c7 / 0x3c8 index, 0x3c9 data, 6-bit r, g, b): 2D/PALETTE.C loads, fades and
+   flashes (gr_palette_step_up) the palette here, so it holds what a VGA would show; the NV1 renderer
+   colours everything from it (qp_dac, qp_dac_gen). 0x3da: vertical retrace at 70 Hz by the clock. */
+static unsigned char dac[768];
+static int dac_w, dac_r;
+int qp_dac_gen;
+const unsigned char *qp_dac(void) { return dac; }
+void qp_pump(void);	/* qpnv.c */
+int qp_inp(unsigned port)
+{
+	switch (port) {
+	case 0x3c9: { int v = dac[dac_r]; dac_r = (dac_r + 1) % 768; return v; }
+	case 0x3da: {
+		LARGE_INTEGER n;
+		t_init();
+		QueryPerformanceCounter(&n);
+		qp_pump();
+		return (((n.QuadPart - t_base.QuadPart) * 70 % t_freq.QuadPart) < t_freq.QuadPart / 14) ? 8 : 0;	/* in retrace ~1 ms of each 14.3 ms */
+	}
+	}
+	return 0;
+}
+int qp_outp(unsigned port, int value)
+{
+	switch (port) {
+	case 0x3c8: dac_w = (value & 255) * 3; break;
+	case 0x3c7: dac_r = (value & 255) * 3; break;
+	case 0x3c9:
+		if (dac[dac_w] != (value & 63)) { dac[dac_w] = (unsigned char)(value & 63); qp_dac_gen++; }
+		dac_w = (dac_w + 1) % 768;
+		break;
+	}
+	return value;
+}
 void qp_disable(void) { }
 void qp_enable(void) { }
 
@@ -164,7 +196,20 @@ void gr_modex_setplane(int p) { (void)p; hw("gr_modex_setplane"); }
 void gr_modex_setstart(int x, int y, int w) { (void)x; (void)y; (void)w; hw("gr_modex_setstart"); }
 void gr_modex_uscanline(int x1, int x2, int y, int c) { (void)x1; (void)x2; (void)y; (void)c; hw("gr_modex_uscanline"); }
 int gr_modex_line(void) { hw("gr_modex_line"); return 0; }
-void gr_sync_display(void) { }
+void gr_sync_display(void)	/* wait for the next 70 Hz retrace (fades take their real time), taking messages */
+{
+	LARGE_INTEGER n;
+	__int64 tick, now;
+	t_init();
+	QueryPerformanceCounter(&n);
+	tick = (n.QuadPart - t_base.QuadPart) * 70 / t_freq.QuadPart;
+	do {
+		qp_pump();
+		QueryPerformanceCounter(&n);
+		now = (n.QuadPart - t_base.QuadPart) * 70 / t_freq.QuadPart;
+		if (now == tick) Sleep(1);
+	} while (now == tick);
+}
 
 /* ---- the screen: one memory buffer, the size of the current mode. The presenter (NV1) reads it
    with the palette PALETTE.C loaded (gr_current_pal / qp_palette_hook). ---- */

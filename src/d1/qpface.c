@@ -60,15 +60,17 @@ static int rnd(double x) { return (int)floor(x + 0.5); }
 
 /* ---- palette: gr_fade_table rows in RGB555, padded one row each side ---- */
 static u16 FadePad[34][256], Raw555[256];
-static ubyte pal_seen[768];
-static int pal_ok;
+static int pal_ok, pal_gen_seen;
+extern int qp_dac_gen;	/* qpplat.c: the emulated VGA DAC (loads, fades, flashes) */
+const unsigned char *qp_dac(void);
 static void palette_check(void)
 {
 	int r, c;
-	if (pal_ok && !memcmp(pal_seen, gr_palette, 768)) return;
-	memcpy(pal_seen, gr_palette, 768);
+	const unsigned char *pal = qp_dac();
+	if (pal_ok && pal_gen_seen == qp_dac_gen) return;
+	pal_gen_seen = qp_dac_gen;
 	for (c = 0; c < 256; c++)
-		Raw555[c] = (u16)(((gr_palette[c * 3] >> 1) << 10) | ((gr_palette[c * 3 + 1] >> 1) << 5) | (gr_palette[c * 3 + 2] >> 1));
+		Raw555[c] = (u16)(((pal[c * 3] >> 1) << 10) | ((pal[c * 3 + 1] >> 1) << 5) | (pal[c * 3 + 2] >> 1));
 	for (r = 0; r < 32; r++)
 		for (c = 0; c < 256; c++) FadePad[r + 1][c] = Raw555[gr_fade_table[r * 256 + c]];
 	memcpy(FadePad[0], FadePad[1], sizeof(FadePad[0]));
@@ -859,5 +861,67 @@ int qp_obj_poly(grs_bitmap *bm, int n, g3s_point **v)
 	if (k + 1 < n) obj_piece(v[0], v[k], v[k + 1], v[k + 1]);
 	qp_obj_polys++;
 	qp_face_cyc += nvd_rdtsc() - t0;
+	return 1;
+}
+
+/* ======== cloaked objects ========
+   OBJECT.C draws a cloaked object with the special flat drawer and Gr_scanline_darkening_level set:
+   on DOS every pixel under the model is darkened to that fade row (a faint dark shimmer; level 28 of
+   32 for a fully cloaked robot). Blending runs in software on Wub, so here the model is a black
+   screen door instead: an ordered-dither cutout with (32 - level) / 32 of its pixels black, ~2 px dots. */
+static u16 *Door[GR_FADE_LEVELS];
+static const u16 *door_tex(int level)
+{
+	static const unsigned char bayer[8][8] = {
+		{ 0, 32, 8, 40, 2, 34, 10, 42 }, { 48, 16, 56, 24, 50, 18, 58, 26 }, { 12, 44, 4, 36, 14, 46, 6, 38 }, { 60, 28, 52, 20, 62, 30, 54, 22 },
+		{ 3, 35, 11, 43, 1, 33, 9, 41 }, { 51, 19, 59, 27, 49, 17, 57, 25 }, { 15, 47, 7, 39, 13, 45, 5, 37 }, { 63, 31, 55, 23, 61, 29, 53, 21 } };
+	int x, y, on;
+	if (level < 0) level = 0;
+	if (level >= GR_FADE_LEVELS) level = GR_FADE_LEVELS - 1;
+	if (Door[level]) return Door[level];
+	on = (32 - level) * 2;	/* of 64 */
+	if (on < 0) on = 0;
+	Door[level] = (u16 *)qp_alloc(64 * 64 * sizeof(u16));
+	for (y = 0; y < 64; y++)
+		for (x = 0; x < 64; x++) Door[level][y * 64 + x] = (u16)(bayer[y & 7][x & 7] < on ? 0x8000 : 0);
+	return Door[level];
+}
+static void door_piece(const g3s_point *a, const g3s_point *b, const g3s_point *c, const g3s_point *d, int level)
+{
+	const g3s_point *q[4];
+	float p[4][2], s[4][2];
+	nvtexref r;
+	int k, W, H;
+	q[0] = a; q[1] = b; q[2] = c; q[3] = d;	/* TL, TR, BR, BL */
+	for (k = 0; k < 4; k++) {
+		s[k][0] = (float)((q[k]->p3_sx / 65536.0 + offx) * scx);
+		s[k][1] = (float)((q[k]->p3_sy / 65536.0 + offy) * scy);
+	}
+	{
+		double ws = len2d(s[0], s[1]), w2 = len2d(s[3], s[2]), wt = len2d(s[0], s[3]), t2 = len2d(s[1], s[2]);
+		W = pow2_at_least((ws > w2 ? ws : w2) * 0.5, 4, 64);
+		H = pow2_at_least((wt > t2 ? wt : t2) * 0.5, 4, 64);
+	}
+	memset(&r, 0, sizeof(r));
+	r.p = door_tex(level); r.pitch = 64; r.w = W; r.h = H;
+	p[0][0] = s[0][0]; p[0][1] = s[0][1];	/* device order: TL, BL, TR, BR */
+	p[1][0] = s[3][0]; p[1][1] = s[3][1];
+	p[2][0] = s[1][0]; p[2][1] = s[1][1];
+	p[3][0] = s[2][0]; p[3][1] = s[2][1];
+	submit(&r, (const float (*)[2])p, 4, 1);
+	qp_obj_patches++; qp_obj_texels += (double)W * H;
+}
+long qp_obj_cloaked;
+/* qpnv.c's flat drawer while Gr_scanline_darkening_level < GR_FADE_LEVELS: 1 = drawn here */
+int qp_obj_darken(int n, g3s_point **v, int level)
+{
+	int k;
+	if (qp_face_occ || n < 3) return 0;
+	qp_face_canvas_clip();
+	memcpy(lclip, tri_clip, sizeof(lclip));
+	set_clip(lclip[0], lclip[1], lclip[2], lclip[3]);
+	for (k = 1; k + 2 < n; k += 2) door_piece(v[0], v[k], v[k + 1], v[k + 2], level);
+	if (k + 1 < n) door_piece(v[0], v[k], v[k + 1], v[k + 1], level);
+	qp_obj_cloaked++;
 	return 1;
 }

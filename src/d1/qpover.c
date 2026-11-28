@@ -33,7 +33,7 @@
 extern int qp_screen_w, qp_screen_h;
 extern unsigned char *qp_screen_base(void);
 void *qp_alloc(size_t n);
-extern int nv_frame;	/* qpnv.c */
+extern int nv_frame, qp_nv_flips;	/* qpnv.c */
 extern grs_canvas VR_render_sub_buffer[2];	/* GAME.C: where the 3D window sits on the screen */
 void qp_canvas_origin(int *ox, int *oy);	/* qpface.c */
 void qp_face_clip_canvas(void);	/* qpface.c: the device clip = the current canvas */
@@ -50,15 +50,18 @@ int qp_over_on = 1;
 int qp_spr_off;	/* -nvnosprite: sprites not drawn (timing) */	/* -nv2doff: no 2D layer (the 3D window and black, as before) */
 
 static u16 Raw555[256];
-static ubyte pal_seen[768];
 static int pal_gen;	/* bumped when the palette changes: sprite images are rebuilt */
+extern int qp_dac_gen;	/* qpplat.c: the emulated VGA DAC (loads, fades, flashes) */
+const unsigned char *qp_dac(void);
+static int dac_seen = -1;
 static void palette_check(void)
 {
 	int c;
-	if (pal_gen && !memcmp(pal_seen, gr_palette, 768)) return;
-	memcpy(pal_seen, gr_palette, 768);
+	const unsigned char *pal = qp_dac();
+	if (pal_gen && dac_seen == qp_dac_gen) return;
+	dac_seen = qp_dac_gen;
 	for (c = 0; c < 256; c++)
-		Raw555[c] = (u16)(((gr_palette[c * 3] >> 1) << 10) | ((gr_palette[c * 3 + 1] >> 1) << 5) | (gr_palette[c * 3 + 2] >> 1));
+		Raw555[c] = (u16)(((pal[c * 3] >> 1) << 10) | ((pal[c * 3 + 1] >> 1) << 5) | (pal[c * 3 + 2] >> 1));
 	pal_gen++;
 }
 
@@ -197,7 +200,7 @@ double qp_ov_cyc;	/* whole run: CPU cycles in qp_overlay (incl. sending) */
 void qp_overlay(void)
 {
 	const ubyte *scr = qp_screen_base();
-	int b = nvd_is_hw() ? (nv_frame & 1) : 0, win[4] = { 0, 0, 0, 0 }, have3d = 0, tx, ty, k;
+	int b = nvd_is_hw() ? (qp_nv_flips & 1) : 0, win[4] = { 0, 0, 0, 0 }, have3d = 0, tx, ty, k;
 	double t0;
 	if (!qp_over_on || !scr || qp_screen_w != 320 || qp_screen_h != 200) return;	/* game screen modes only (320x200) */
 	t0 = nvd_rdtsc();

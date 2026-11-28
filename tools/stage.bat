@@ -27,6 +27,7 @@ if not exist "%SRC%\d1nv1.exe" goto nod1
 copy /y "%SRC%\d1nv1.exe" "%DST%\" >nul
 copy /y "%~dp0rund1.bat" "%DST%\" >nul
 copy /y "%~dp0runshot.bat" "%DST%\" >nul
+copy /y "%~dp0runplay.bat" "%DST%\" >nul
 :nod1
 echo STAGE OK: %DST%
 dir /b "%DST%"
