@@ -61,6 +61,12 @@ REGEX = [
      'if (!qp_timedemo_on && (playback_style == NORMAL_PLAYBACK) && (NewdemoFrameCount > 10))	/* qp */', 2),
     ('MAIN/NEWDEMO.C', r'^(void newdemo_stop_playback\(\)\s*\{)', r'\1\n\tqp_timedemo_end();	/* qp: report and exit when timing */', 1),
     ('MAIN/GAME.C', r'(\tlast_timer_value = timer_value;\n)', r'\1\tif (qp_timedemo_on) FrameTime = qp_timedemo_frametime();	/* qp */\n', 1),
+    # ---- renderer bridge (src/d1/qpface.c): render_face hands the whole face (after Parallax's own
+    # backface test and lighting) to the NV1 patch path instead of the clipper + scanline mapper.
+    # slot: 0 = quad, 1 = the side's first triangle (uvls / uvls+1), 2 = its second (temp_uvls).
+    ('MAIN/RENDER.C', r'^(\t\tg3_draw_tmap\(nv,pointlist,\(g3s_uvl \*\) uvl_copy,bm\);)',
+     '\tif (!qp_face(segnum, sidenum, nv == 4 ? 0 : (uvlp >= Segments[segnum].sides[sidenum].uvls && uvlp < Segments[segnum].sides[sidenum].uvls + 4) ? 1 : 2,\n'
+     '\t\t\tnv, pointlist, (g3s_uvl *) uvlp, (g3s_uvl *) uvl_copy, tmap1, tmap2, bm))	/* qp: NV1 patches */\n\\1', 1),
     # ---- 2D/GR.C: canvas and mode logic kept; the screen of every mode becomes a linear memory
     # buffer (qp_screen_buffer, presented through the NV1); VGA/BIOS probing and the BIOS data area
     # (text mode save/restore, cursor) go.

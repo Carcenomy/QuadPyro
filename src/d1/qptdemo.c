@@ -13,7 +13,10 @@ extern char *Args[];
 extern fix nd_recorded_time;	/* NEWDEMO.C: the last frame's recorded time */
 extern fix nd_recorded_total;	/* NEWDEMO.C: recorded time so far */
 extern long qp_total_tmap, qp_total_flat, qp_total_poly;	/* qptmap.c */
-extern double qp_nv_wait_total;	/* qpnv.c: ms waiting on the card (vblank flips), whole run */
+extern double qp_nv_wait_total, qp_nv_texels;	/* qpnv.c: ms waiting on the card (vblank flips), texels streamed */
+extern long qp_nv_qp, qp_nv_bp, qp_nv_oor, qp_face_total, qp_face_built, qp_face_dropped, qp_face_trims;	/* qpnv.c, qpface.c */
+extern int qp_face_on;
+extern double qp_face_want;
 
 void qp_nv_frame(void);
 int qp_timedemo_on;
@@ -61,7 +64,7 @@ long qp_timedemo_frametime(void)
 
 void qp_timedemo_end(void)
 {
-	char line[512], host[64];
+	char line[1024], host[64];
 	DWORD hl = sizeof(host);
 	double secs;
 	FILE *f;
@@ -69,10 +72,12 @@ void qp_timedemo_end(void)
 	secs = td_frames > 1 ? (double)(td_last.QuadPart - td_start.QuadPart) / (double)td_freq.QuadPart : 0;
 	if (!GetComputerNameA(host, &hl)) strcpy(host, "UNKNOWN");
 	sprintf(line, "timedemo host=%s build=%s_%s %s frames=%ld seconds=%.3f fps=%.2f recorded_seconds=%.3f wait_seconds=%.3f tmap=%ld flat=%ld upoly=%ld "
+		"renderer=%s faces=%ld face_builds=%ld qtex=%ld btex=%ld texels=%.0f texels_wanted=%.0f refused=%ld dropped=%ld trims=%ld "
 		"min_ms=%.2f max_ms=%.2f "
 		"hist_ms[<10,<20,<33,<50,<67,<100,<200,>=200]=%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f\n",
 		host, __DATE__, __TIME__, td_name, td_frames, secs, secs > 0 ? (td_frames - 1) / secs : 0.0, nd_recorded_total / 65536.0,
-		qp_nv_wait_total / 1000.0, qp_total_tmap, qp_total_flat, qp_total_poly, td_frames > 1 ? td_min : 0.0, td_max,
+		qp_nv_wait_total / 1000.0, qp_total_tmap, qp_total_flat, qp_total_poly,
+		qp_face_on ? "patches" : "flat", qp_face_total, qp_face_built, qp_nv_qp, qp_nv_bp, qp_nv_texels, qp_face_want, qp_nv_oor, qp_face_dropped, qp_face_trims, td_frames > 1 ? td_min : 0.0, td_max,
 		td_hist[0], td_hist[1], td_hist[2], td_hist[3], td_hist[4], td_hist[5], td_hist[6], td_hist[7]);
 	fputs(line, stdout);
 	fflush(stdout);

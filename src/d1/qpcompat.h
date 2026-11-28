@@ -85,6 +85,9 @@ void key_handler_qp(unsigned char qp_sc);
 extern int qp_timedemo_on;
 char *qp_timedemo_name(void);
 void qp_timedemo_end(void);
+struct g3s_point; struct g3s_uvl; struct _grs_bitmap;
+int qp_face(int seg, int side, int slot, int nv, struct g3s_point **pl, const struct g3s_uvl *uvl_static, const struct g3s_uvl *uvl_lit,
+	int tmap1, int tmap2, struct _grs_bitmap *bm);	/* qpface.c */
 long qp_timedemo_frametime(void);
 
 /* 2D/GR.C: the memory buffer that stands in for the screen of a w x h mode (qpplat.c) */

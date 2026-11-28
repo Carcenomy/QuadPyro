@@ -235,7 +235,7 @@ def build_ours(env):
     wi = os.path.join(gen, 'd1inlw.c')
     open(wi, 'w').write(text)
     print('inline pragma bodies: ' + ' '.join(names))
-    for c in [wc, wi] + [os.path.join(COMPAT, f) for f in ['d1inline.c', 'qpcompat.c', 'qpplat.c', 'qptmap.c', 'qptdemo.c', 'qpnv.c']]:
+    for c in [wc, wi] + [os.path.join(COMPAT, f) for f in ['d1inline.c', 'qpcompat.c', 'qpplat.c', 'qptmap.c', 'qptdemo.c', 'qpnv.c', 'qpface.c']]:
         n = os.path.splitext(os.path.basename(c))[0]
         p = subprocess.run([env['QP_CL'], '/nologo', '/c', '/W3', '/O2', '/Zp1', '/J', '/I' + os.path.join(SRC, 'LIB'),
                             '/Fo' + os.path.join(gen, n + '.obj'), c],

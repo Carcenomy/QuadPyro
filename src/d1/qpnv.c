@@ -28,6 +28,9 @@ void qp_fatal(const char *fmt, ...) { va_list a; va_start(a, fmt); vfprintf(stde
 void *qp_alloc(size_t n) { void *p = calloc(1, n ? n : 1); if (!p) qp_fatal("qpnv: out of memory (%u)\n", (unsigned)n); return p; }
 
 static int nv_up, nv_frame, nv_dump = -1;
+extern int qp_face_on;	/* qpface.c */
+void qp_face_canvas_clip(void);
+void qp_face_set_level_slack(double f);
 
 static HWND nv_wnd;
 static void nv_close(void) { if (nv_up) nvd_shutdown(); nv_up = 0; }
@@ -64,9 +67,15 @@ static void nv_open(void)
 	nv_up = 1;
 	atexit(nv_close);
 	if ((t = FindArg("-nvdump")) != 0 && Args[t + 1]) nv_dump = atoi(Args[t + 1]);
+	if (FindArg("-nvflat")) qp_face_on = 0;
+	if ((t = FindArg("-nvlevel")) != 0 && Args[t + 1]) qp_face_set_level_slack(atof(Args[t + 1]));	/* faces through Parallax's clipper as flat fans (stage 1) */
 	nvd_begin_frame();
 }
 
+extern int qp_face_on;
+void qp_face_newframe(void);
+double qp_nv_texels;	/* whole run: texels streamed */
+long qp_nv_qp, qp_nv_bp, qp_nv_oor;	/* whole run: QTex / BTex patches, patches refused (out of range) */
 double qp_nv_wait_total;	/* ms spent waiting on the card, whole run (qptdemo.c reports it) */
 
 /* frame boundary (called once per game frame, from calc_frame_time via the timedemo hook) */
@@ -87,7 +96,9 @@ void qp_nv_frame(void)
 		fprintf(stderr, "qpnv: frame %d written to nvframe.bmp\n", nv_frame);
 	}
 	nv_frame++;
-	qp_nv_wait_total += nvd_wait_ms();	/* this frame's waits on the card (previous flip's vblank, queue) */
+	qp_nv_wait_total += nvd_wait_ms();
+	qp_nv_qp += Nvd.qpatches; qp_nv_bp += Nvd.bpatches; qp_nv_texels += Nvd.texels; qp_nv_oor += Nvd.oor;
+	qp_face_newframe();	/* this frame's waits on the card (previous flip's vblank, queue) */
 	nvd_begin_frame();	/* resets the device's per-frame wait */
 }
 
@@ -131,6 +142,7 @@ static void fan(grs_bitmap *bm, int n, g3s_point **v, int lit)
 	long l = 0;
 	float tri[3][2];
 	if (!nv_up || n < 3) return;
+	qp_face_canvas_clip();
 	bitmap_avg(bm, &r, &g, &b);
 	if (lit) {
 		for (k = 0; k < n; k++) l += v[k]->p3_l;
@@ -157,6 +169,7 @@ void qp_nv_upoly(int n, int *vert)
 	grs_bitmap fake;
 	int k, c = grd_curcanv->cv_color & 255;
 	if (!nv_up || n < 3 || n > 16) return;
+	qp_face_canvas_clip();
 	for (k = 0; k < n; k++) { pt[k].p3_sx = vert[k * 2]; pt[k].p3_sy = vert[k * 2 + 1]; pt[k].p3_l = 65536; pp[k] = &pt[k]; }
 	{
 		int r = gr_palette[c * 3], g = gr_palette[c * 3 + 1], b = gr_palette[c * 3 + 2];
