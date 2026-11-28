@@ -211,7 +211,9 @@ static LONG WINAPI qp_crash(EXCEPTION_POINTERS *e)
 }
 static int __cdecl crash_install(void)
 {
-	if (strstr(GetCommandLineA(), "-errlog") && freopen("d1err.log", "w", stderr))
+	/* no console (the NV1 exe is a GUI-subsystem program): notes always go to d1err.log */
+	int console = GetStdHandle(STD_ERROR_HANDLE) != NULL && GetStdHandle(STD_ERROR_HANDLE) != INVALID_HANDLE_VALUE;
+	if ((!console || strstr(GetCommandLineA(), "-errlog")) && freopen("d1err.log", "w", stderr))
 		setvbuf(stderr, NULL, _IONBF, 0);
 	SetUnhandledExceptionFilter(qp_crash);
 	return 0;
