@@ -59,6 +59,17 @@ static u16 litbuf[256 * 256];
 static void expand_lit(const nvtexref *t, u16 *d)
 {
 	int x, y;
+	if (t->uvtex) {
+		for (y = 0; y < t->h; y++) {
+			int U = t->u0 + t->uy * y, V = t->v0 + t->vy * y, dU = t->ux + t->uxy * y, dV = t->vx + t->vxy * y;
+			int l = t->la + t->lc * y, st = t->lb + t->ld * y;
+			for (x = 0; x < t->w; x++, U += dU, V += dV, l += st) {
+				int i = t->uvtex[(((V >> 16) & t->vm) << t->sh) | ((U >> 16) & t->um)];
+				*d++ = (u16)(t->cut ? (i == 255 ? 0 : (t->pal[((l >> 16) << 8) + i] | 0x8000)) : t->pal[((l >> 16) << 8) + i]);
+			}
+		}
+		return;
+	}
 	for (y = 0; y < t->h; y++) {
 		const unsigned char *r = t->ix + y * t->ixpitch;
 		const unsigned short *m = t->map ? t->map + y * t->ixpitch : NULL;
@@ -477,8 +488,51 @@ static void nv_texels_map(volatile NvSubchannel *subch, volatile V032 *color, co
 	}
 }
 
+/* the stepped form: the affine walk through the source bitmap, two texels per DWORD */
+static void nv_texels_uv(volatile NvSubchannel *subch, volatile V032 *color, const nvtexref *t)
+{
+	int avail = 0, y, sh = t->sh, um = t->um, vm = t->vm;
+	const u16 *pal = t->pal;
+	const unsigned char *bm = t->uvtex;
+	for (y = 0; y < t->h; y++) {
+		int U = t->u0 + t->uy * y, V = t->v0 + t->vy * y, dU = t->ux + t->uxy * y, dV = t->vx + t->vxy * y;
+		int l = t->la + t->lc * y, st = t->lb + t->ld * y;
+		int n = t->w >> 1;
+		while (n > 0) {
+			int k, i;
+			if (avail < 4) { do avail = nv_free(subch); while (avail < 4); }
+			k = avail >> 2;
+			if (k > n) k = n;
+			if (k > 27) k = 27;
+			if (t->cut)
+				for (i = 0; i < k; i++) {
+					int a = bm[(((V >> 16) & vm) << sh) | ((U >> 16) & um)], b;
+					U032 c0, c1;
+					U += dU; V += dV;
+					b = bm[(((V >> 16) & vm) << sh) | ((U >> 16) & um)];
+					U += dU; V += dV;
+					c0 = a == 255 ? 0 : (U032)(pal[((l >> 16) << 8) + a] | 0x8000);
+					c1 = b == 255 ? 0 : (U032)(pal[(((l + st) >> 16) << 8) + b] | 0x8000);
+					color[i] = c0 | (c1 << 16);
+					l += st << 1;
+				}
+			else
+				for (i = 0; i < k; i++) {
+					int a = bm[(((V >> 16) & vm) << sh) | ((U >> 16) & um)], b;
+					U += dU; V += dV;
+					b = bm[(((V >> 16) & vm) << sh) | ((U >> 16) & um)];
+					U += dU; V += dV;
+					color[i] = (U032)pal[((l >> 16) << 8) + a] | ((U032)pal[(((l + st) >> 16) << 8) + b] << 16);
+					l += st << 1;
+				}
+			n -= k; avail -= k * 4;
+		}
+	}
+}
+
 static void nv_texels(volatile NvSubchannel *subch, volatile V032 *color, const nvtexref *t)
 {
+	if (t->uvtex) { nv_texels_uv(subch, color, t); return; }
 	if (t->map) { nv_texels_map(subch, color, t); return; }
 	if (t->ix) { nv_texels_lit(subch, color, t); return; }
 	{
@@ -748,7 +802,7 @@ static void draw_patch(const nvtexref *t, const float (*pts)[2], int npts, int a
 #endif
 	{	/* the sim's drawing counts as time in draw calls too, so the CPU split matches the NV1 run's */
 		nvtexref e;
-		if (t->ix) { e = *t; expand_lit(t, litbuf); e.p = litbuf; e.pitch = t->w; e.ix = NULL; t = &e; }
+		if (t->ix || t->uvtex) { e = *t; expand_lit(t, litbuf); e.p = litbuf; e.pitch = t->w; e.ix = NULL; e.map = NULL; e.uvtex = NULL; t = &e; }
 		sim_patch(t, pts, npts, alpha);
 	}
 	Nvd.submit_cyc += nvd_rdtsc() - c0;

@@ -76,16 +76,48 @@ static void palette_check(void)
 	pal_ok = 1;
 }
 
-/* ---- per face: texel map + bitmap copy ---- */
+/* ---- textures: one copy per texture frame, shared by every face showing it ----
+   (keyed by the current frame of tmap1 / tmap2 and the overlay orientation; an animation step is a
+   new key, i.e. one 4 KB copy for all the faces that show it) */
+#define TCN 512
+typedef struct {
+	unsigned key;
+	int tw, th, sh, alpha, nolight;
+	ubyte tex[64 * 64];
+} tcopy;
+static tcopy *TC;
+static tcopy *tex_get(unsigned key, grs_bitmap *bm)
+{
+	unsigned h = (key * 2654435761u) >> 23;	/* 9 bits */
+	int k, y;
+	tcopy *t;
+	if (!TC) TC = (tcopy *)qp_alloc(TCN * sizeof(tcopy));
+	for (k = 0; k < 8; k++) {
+		t = &TC[(h + k) & (TCN - 1)];
+		if (t->key == key) return t;
+		if (!t->key) break;
+	}
+	if (k == 8) t = &TC[h & (TCN - 1)];	/* full run: replace the first (faces re-check their key every frame) */
+	if (bm->bm_flags & BM_FLAG_RLE) bm = rle_expand_texture(bm);
+	if (!bm->bm_data || bm->bm_w > 64 || bm->bm_h > 64 || bm->bm_w < 2 || bm->bm_h < 2 || (bm->bm_w & (bm->bm_w - 1)) || (bm->bm_h & (bm->bm_h - 1))) return NULL;
+	for (y = 0; y < bm->bm_h; y++) memcpy(t->tex + y * bm->bm_w, bm->bm_data + y * bm->bm_rowsize, bm->bm_w);
+	t->tw = bm->bm_w; t->th = bm->bm_h;
+	for (t->sh = 0; (1 << t->sh) < t->tw; t->sh++) ;
+	t->alpha = (bm->bm_flags & BM_FLAG_TRANSPARENT) != 0;
+	t->nolight = (bm->bm_flags & BM_FLAG_NO_LIGHTING) != 0;
+	t->key = key;
+	qp_face_copied++;
+	return t;
+}
+
+/* ---- per face: its uv corners and texel resolution ---- */
 #define MAX_SEG 900
 typedef struct {
-	int nv, tw, th;	/* source bitmap size the map indexes (powers of two, <= 64) */
+	int nv;
 	fix u[4], v[4];
-	unsigned short *map;
-	int W, H, cap;
-	unsigned key;	/* current frame(s) of tmap1 / tmap2 + overlay orientation */
-	ubyte tex[64 * 64];
-	int alpha, nolight;
+	int W, H;	/* texels along s and t at the source density (powers of two, 4..256) */
+	unsigned key;
+	const tcopy *t;
 } fface;
 static fface *Faces;
 
@@ -105,37 +137,21 @@ static fface *face_get(int slot, int nv, const g3s_uvl *uv, int tmap1, int tmap2
 {
 	fface *f = &Faces[slot];
 	fix u[4], v[4];
-	int k, x, y;
+	int k;
 	unsigned key = ((unsigned)Textures[tmap1].index << 16) ^ (tmap2 ? ((unsigned)Textures[tmap2 & 0x3fff].index | ((unsigned)tmap2 & 0xc000)) : 0) ^ 0x80000000u;
 	for (k = 0; k < 4; k++) { int j = k < nv ? k : nv - 1; u[k] = uv[j].u; v[k] = uv[j].v; }
-	if (f->key != key || !f->map) {	/* new texture frame: copy the bitmap (expanded) */
-		if (bm->bm_flags & BM_FLAG_RLE) bm = rle_expand_texture(bm);
-		if (!bm->bm_data || bm->bm_w > 64 || bm->bm_h > 64 || (bm->bm_w & (bm->bm_w - 1)) || (bm->bm_h & (bm->bm_h - 1))) return NULL;
-		for (y = 0; y < bm->bm_h; y++) memcpy(f->tex + y * bm->bm_w, bm->bm_data + y * bm->bm_rowsize, bm->bm_w);
-		if (f->tw != bm->bm_w || f->th != bm->bm_h) { f->tw = bm->bm_w; f->th = bm->bm_h; f->nv = 0; }	/* map indexes by size */
-		f->alpha = (bm->bm_flags & BM_FLAG_TRANSPARENT) != 0;
-		f->nolight = (bm->bm_flags & BM_FLAG_NO_LIGHTING) != 0;
+	if (!f->t || f->key != key || f->t->key != key) {
+		f->t = tex_get(key, bm);
+		if (!f->t) return NULL;
 		f->key = key;
-		qp_face_copied++;
+		f->nv = 0;	/* size may differ: recompute W, H */
 	}
-	if (!f->map || f->nv != nv || memcmp(f->u, u, sizeof(u)) || memcmp(f->v, v, sizeof(v))) {	/* new uv: the texel map */
-		int W, H, mw = f->tw - 1, mh = f->th - 1, sh = f->tw == 64 ? 6 : f->tw == 32 ? 5 : f->tw == 16 ? 4 : f->tw == 8 ? 3 : f->tw == 4 ? 2 : f->tw == 2 ? 1 : 0;
-		double a = uvd(u[0], v[0], u[1], v[1], f->tw, f->th), b = uvd(u[3], v[3], u[2], v[2], f->tw, f->th);
-		W = pow2_at_least(a > b ? a : b, 4, 256);
-		a = uvd(u[0], v[0], u[3], v[3], f->tw, f->th); b = uvd(u[1], v[1], u[2], v[2], f->tw, f->th);
-		H = pow2_at_least(a > b ? a : b, 4, 256);
-		if (W * H > f->cap) { free(f->map); f->map = (unsigned short *)qp_alloc(W * H * sizeof(unsigned short)); f->cap = W * H; }
-		f->W = W; f->H = H;
-		/* corners 0 (s0,t0) 1 (s1,t0) 2 (s1,t1) 3 (s0,t1); u, v in texture widths (fix) -> texels 16.16 */
-		for (y = 0; y < H; y++) {
-			double tt = (y + 0.5) / H, h0 = 0.5 / W;
-			double ul = (1 - tt) * u[0] + tt * u[3], ur = (1 - tt) * u[1] + tt * u[2];
-			double vl = (1 - tt) * v[0] + tt * v[3], vr = (1 - tt) * v[1] + tt * v[2];
-			int U = (int)floor((ul + (ur - ul) * h0) * f->tw), V = (int)floor((vl + (vr - vl) * h0) * f->th);
-			int dU = (int)floor((ur - ul) * f->tw / W), dV = (int)floor((vr - vl) * f->th / W);
-			unsigned short *d = f->map + y * W;
-			for (x = 0; x < W; x++, U += dU, V += dV) *d++ = (unsigned short)((((V >> 16) & mh) << sh) + ((U >> 16) & mw));
-		}
+	if (f->nv != nv || memcmp(f->u, u, sizeof(u)) || memcmp(f->v, v, sizeof(v))) {
+		int tw = f->t->tw, th = f->t->th;
+		double a = uvd(u[0], v[0], u[1], v[1], tw, th), b = uvd(u[3], v[3], u[2], v[2], tw, th);
+		f->W = pow2_at_least(a > b ? a : b, 4, 256);
+		a = uvd(u[0], v[0], u[3], v[3], tw, th); b = uvd(u[1], v[1], u[2], v[2], tw, th);
+		f->H = pow2_at_least(a > b ? a : b, 4, 256);
 		f->nv = nv;
 		memcpy(f->u, u, sizeof(u)); memcpy(f->v, v, sizeof(v));
 		qp_face_built++;
@@ -403,24 +419,34 @@ static const fface *F;
 static double K[4];	/* corner light, fade rows in 16.16 (TL, TR, BR, BL = corners 0..3) */
 static u16 tiny[256 * 4 * 2];
 
+/* the bilinear uv of the face at (s, t), in 16.16 source texels: U = A + B s + C t + D s t */
+static void uv_coef(const fix *u, int tw, double *A, double *B, double *C, double *D)
+{
+	*A = (double)u[0] * tw; *B = (double)(u[1] - u[0]) * tw; *C = (double)(u[3] - u[0]) * tw; *D = (double)(u[0] - u[1] + u[2] - u[3]) * tw;
+}
+
 static void lit_ref(double s0, double s1, double t0, double t1, int li, int lj, nvtexref *r)
 {
 	int ns = rnd((s1 - s0) * F->W), nt = rnd((t1 - t0) * F->H);
-	int sxs = 1 << li, sys = 1 << lj, x0 = rnd(s0 * F->W), y0 = rnd(t0 * F->H);
+	double sB, tB, sA, tA, A, B, C, D;
+	const tcopy *tc = F->t;
 	memset(r, 0, sizeof(*r));
 	r->w = ns >> li; r->h = nt >> lj;
-	r->ix = F->tex;
-	r->map = F->map + (y0 + (sys >> 1)) * F->W + x0 + (sxs >> 1);
-	r->ixpitch = F->W * sys; r->sx = sxs;
-	r->cut = F->alpha;
-	if (F->nolight) { r->pal = Raw555; return; }
+	sB = (s1 - s0) / r->w; tB = (t1 - t0) / r->h; sA = s0 + 0.5 * sB; tA = t0 + 0.5 * tB;	/* texel centres */
+	r->uvtex = tc->tex; r->sh = tc->sh; r->um = tc->tw - 1; r->vm = tc->th - 1;
+	uv_coef(F->u, tc->tw, &A, &B, &C, &D);
+	r->u0 = rnd(A + C * tA + (B + D * tA) * sA); r->uy = rnd(tB * (C + D * sA)); r->ux = rnd((B + D * tA) * sB); r->uxy = rnd(D * tB * sB);
+	uv_coef(F->v, tc->th, &A, &B, &C, &D);
+	r->v0 = rnd(A + C * tA + (B + D * tA) * sA); r->vy = rnd(tB * (C + D * sA)); r->vx = rnd((B + D * tA) * sB); r->vxy = rnd(D * tB * sB);
+	r->cut = tc->alpha;
+	if (tc->nolight) { r->pal = Raw555; return; }
 	r->pal = FadePad[1];
 	{	/* L(s,t) = k0 + (k1-k0) s + (k3-k0) t + D s t at texel centres */
-		double D = K[0] - K[1] + K[2] - K[3], sB = (s1 - s0) / r->w, tB = (t1 - t0) / r->h, sA = s0 + 0.5 * sB, tA = t0 + 0.5 * tB;
-		r->la = rnd(K[0] + (K[1] - K[0]) * sA + (K[3] - K[0]) * tA + D * sA * tA);
-		r->lb = rnd(((K[1] - K[0]) + D * tA) * sB);
-		r->lc = rnd(((K[3] - K[0]) + D * sA) * tB);
-		r->ld = rnd(D * sB * tB);
+		double L = K[0] - K[1] + K[2] - K[3];
+		r->la = rnd(K[0] + (K[1] - K[0]) * sA + (K[3] - K[0]) * tA + L * sA * tA);
+		r->lb = rnd(((K[1] - K[0]) + L * tA) * sB);
+		r->lc = rnd(((K[3] - K[0]) + L * sA) * tB);
+		r->ld = rnd(L * sB * tB);
 	}
 }
 
@@ -432,17 +458,20 @@ static void tiny_ref(double s0, double s1, double t0, double t1, nvtexref *r)
 	if (TW * TH > (int)(sizeof(tiny) / sizeof(tiny[0]))) { if (TW > TH) TW = sizeof(tiny) / sizeof(tiny[0]) / TH; else TH = sizeof(tiny) / sizeof(tiny[0]) / TW; }
 	for (y = 0; y < TH; y++) {
 		double t = t0 + (y + 0.5) * (t1 - t0) / TH;
-		int sy = (int)floor(t * F->H) & (F->H - 1);
 		for (x = 0; x < TW; x++) {
-			double s = s0 + (x + 0.5) * (s1 - s0) / TW, l;
-			int sx = (int)floor(s * F->W) & (F->W - 1), i = F->tex[F->map[sy * F->W + sx]], row;
+			double s = s0 + (x + 0.5) * (s1 - s0) / TW, l, uu, vv;
+			const tcopy *tc = F->t;
+			int i, row;
 			u16 c;
+			uu = ((1 - s) * (1 - t) * F->u[0] + s * (1 - t) * F->u[1] + s * t * F->u[2] + (1 - s) * t * F->u[3]) / 65536.0 * tc->tw;
+			vv = ((1 - s) * (1 - t) * F->v[0] + s * (1 - t) * F->v[1] + s * t * F->v[2] + (1 - s) * t * F->v[3]) / 65536.0 * tc->th;
+			i = tc->tex[(((int)floor(vv) & (tc->th - 1)) << tc->sh) | ((int)floor(uu) & (tc->tw - 1))];
 			l = K[0] * (1 - s) * (1 - t) + K[1] * s * (1 - t) + K[2] * s * t + K[3] * (1 - s) * t;
 			row = (int)(l / 65536.0);
 			if (row < 0) row = 0;
 			if (row > 31) row = 31;
-			c = F->nolight ? Raw555[i] : FadePad[row + 1][i];
-			tiny[y * TW + x] = (u16)(F->alpha ? (i == 255 ? 0 : (c | 0x8000)) : c);
+			c = F->t->nolight ? Raw555[i] : FadePad[row + 1][i];
+			tiny[y * TW + x] = (u16)(F->t->alpha ? (i == 255 ? 0 : (c | 0x8000)) : c);
 		}
 	}
 	memset(r, 0, sizeof(*r));
@@ -636,10 +665,10 @@ static void emit(const v3 *c, double s0, double s1, double t0, double t1, int de
 			q[2][0] = p[6][0]; q[2][1] = p[6][1];	/* TR */
 			q[3][0] = p[8][0]; q[3][1] = p[8][1];	/* BR */
 			grow_points(q, 4, GROW);
-			submit(&ref, (const float (*)[2])q, 4, F->alpha);
+			submit(&ref, (const float (*)[2])q, 4, F->t->alpha);
 		} else {
 			grow_points(p, 9, GROW);
-			submit(&ref, (const float (*)[2])p, 9, F->alpha);
+			submit(&ref, (const float (*)[2])p, 9, F->t->alpha);
 		}
 	}
 }
@@ -718,7 +747,7 @@ void qp_face_flush(void)
 		emit(rf->c, 0, 1, 0, 1, 0);
 		rf->nleaf = nrl - rf->leaf0;
 		if (!rf->nleaf) qp_face_hidden_faces++;
-		if (qp_face_occ && !F->alpha) cover_face(rf);
+		if (qp_face_occ && !F->t->alpha) cover_face(rf);
 	}
 	if (clear_req) {
 		int W = nvd_width(), H = nvd_height();

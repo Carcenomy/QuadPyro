@@ -39,6 +39,12 @@ typedef struct {
 	   its texel map (from its uv) and a copy of its 64x64 bitmap; an animation frame only replaces
 	   the bitmap copy. */
 	const unsigned short *map;
+	/* Stepped form (uvtex != NULL; ix/map unused): texel (x, y) is palette index
+	   uvtex[((V >> 16) & vm) << sh | ((U >> 16) & um)] with U = u0 + uy y + (ux + uxy y) x (16.16 source
+	   texels; V likewise): the affine walk of a bilinear uv mapping, wrapping in a small power-of-two
+	   source bitmap. No per-face image at all. Light and cut as above. */
+	const unsigned char *uvtex;
+	int sh, um, vm, u0, v0, ux, vx, uy, vy, uxy, vxy;
 } nvtexref;
 
 typedef struct {

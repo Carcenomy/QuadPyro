@@ -67,6 +67,8 @@ REGEX = [
     ('MAIN/RENDER.C', r'^(\t\tg3_draw_tmap\(nv,pointlist,\(g3s_uvl \*\) uvl_copy,bm\);)',
      '\tif (!qp_face(segnum, sidenum, nv == 4 ? 0 : (uvlp >= Segments[segnum].sides[sidenum].uvls && uvlp < Segments[segnum].sides[sidenum].uvls + 4) ? 1 : 2,\n'
      '\t\t\tnv, pointlist, (g3s_uvl *) uvlp, (g3s_uvl *) uvl_copy, tmap1, tmap2, bm))	/* qp: NV1 patches */\n\\1', 1),
+    # ---- disk reads during play, counted (timedemo report): PIGGY.C reading a bitmap from DESCENT.PIG
+    ('MAIN/PIGGY.C', r'(\t\tstop_time\(\);\n\n\tReDoIt:)', '\t\tqp_page_in(i);	/* qp: count it */\n\\1', 1),
     # ---- 2D/GR.C: canvas and mode logic kept; the screen of every mode becomes a linear memory
     # buffer (qp_screen_buffer, presented through the NV1); VGA/BIOS probing and the BIOS data area
     # (text mode save/restore, cursor) go.
