@@ -42,6 +42,12 @@ extern struct { unsigned short index; } Textures[];	/* PIGGY.C: bitmap_index per
 int qp_face_on = 1;	/* -nvflat: 0 (faces go through Parallax's clipper to the flat fans) */
 int qp_face_nosubmit;	/* -nvnosubmit: all face work, nothing sent (CPU cost alone) */
 double qp_face_want, qp_face_cyc, qp_face_bbox;	/* texels asked for; CPU cycles in qp_face (incl. draw calls); unclipped patch bounding area */
+/* -nvfaceprof: lap timer through the wall path; each lap charges the time since the last to a stage:
+   0 face setup, 1 cull + perspective test + grid, 2 visible box + trim tests, 3 split children,
+   4 texture/light reference + shape test, 5 the draw call */
+int qp_face_prof;
+double qp_fp[6], fp_last;
+#define LAP(i) do { if (qp_face_prof) { double t_ = nvd_rdtsc(); qp_fp[i] += t_ - fp_last; fp_last = t_; } } while (0)
 long qp_face_evicted;	/* whole run: texture copies replaced (cache full) */
 long qp_face_total, qp_face_built, qp_face_copied, qp_face_dropped, qp_face_trims, qp_face_tiny;	/* whole run */
 long qp_face_emits, qp_face_splits, qp_face_culled;
@@ -327,6 +333,8 @@ static int uncovered_box(int x0, int y0, int x1, int y1, int *o)
 {
 	int bx0 = x0 / CB, by0 = y0 / CB, bx1 = (x1 - 1) / CB, by1 = (y1 - 1) / CB, bx, by, ux0 = CW, uy0 = CH, ux1 = -1, uy1 = -1;
 	if (x1 <= x0 || y1 <= y0) return 0;
+	if (!qp_face_occ) { o[0] = x0; o[1] = y0; o[2] = x1; o[3] = y1; return 1; }	/* the map is empty without
+		   -nvocc, so the scan's answer is the box itself: up to ~3000 block tests per piece saved */
 	for (by = by0; by <= by1; by++)
 		for (bx = bx0; bx <= bx1; bx++)
 			if (!covered(bx, by)) {
@@ -415,8 +423,13 @@ static void mid(v3 *r, const v3 *a, const v3 *b) { r->x = (a->x + b->x) * 0.5; r
    same way (Lagrange basis), so a leaf is that surface's own sub-grid. Flat faces: the bilinear
    grid of their corners, where this reproduces the linear subdivision exactly. ---- */
 static v3 M[9];
+static int M_flat;	/* M is the bilinear grid of its corners (set_flat_M): evalM is bilinear and a piece's
+	   projected grid follows from its projected corners (emit) */
+int qp_face_fastgrid = 1;	/* -nvslowgrid: 0 */
+long qp_face_fast_leaves;
 static void set_flat_M(const v3 *c)
 {
+	M_flat = 1;
 	M[0] = c[0]; M[6] = c[1]; M[8] = c[2]; M[2] = c[3];
 	mid(&M[3], &c[0], &c[1]); mid(&M[5], &c[3], &c[2]); mid(&M[1], &c[0], &c[3]); mid(&M[7], &c[1], &c[2]);
 	mid(&M[4], &M[3], &M[5]);
@@ -426,6 +439,13 @@ static void evalM(double s, double t, v3 *o)
 {
 	double bs[3], bt[3];
 	int i, j;
+	if (M_flat) {	/* bilinear: the same values, 4 terms */
+		double a = (1 - s) * (1 - t), b = s * (1 - t), c = s * t, d = (1 - s) * t;
+		o->x = a * M[0].x + b * M[6].x + c * M[8].x + d * M[2].x;
+		o->y = a * M[0].y + b * M[6].y + c * M[8].y + d * M[2].y;
+		o->z = a * M[0].z + b * M[6].z + c * M[8].z + d * M[2].z;
+		return;
+	}
 	lag(s, bs); lag(t, bt);
 	o->x = o->y = o->z = 0;
 	for (i = 0; i < 3; i++)
@@ -552,6 +572,7 @@ static int curved_M(int seg, int side, const v3 *c)
 		if (fabs(a.x - c[0].x) + fabs(a.y - c[0].y) + fabs(a.z - c[0].z) > 0.05
 		 || fabs(b.x - c[2].x) + fabs(b.y - c[2].y) + fabs(b.z - c[2].z) > 0.05) { qp_face_curve_mismatch++; return 0; }
 	}
+	M_flat = 0;
 	M[0] = c[0]; M[6] = c[1]; M[8] = c[2]; M[2] = c[3];
 	to_view(em[0], &M[3]); to_view(em[1], &M[5]); to_view(em[2], &M[1]); to_view(em[3], &M[7]);
 	for (k = 0; k < 1; k++) {	/* centre: the edges' midpoints doubled minus the corners (bilinear-consistent) */
@@ -735,7 +756,26 @@ static void emit(const v3 *c, double s0, double s1, double t0, double t1, int de
 	}
 	if (!split_s && !split_t) {	/* leaf candidate: must be in front and inside the card's coordinate range */
 		int bad = any_near;
-		if (!bad) {	/* grid index col * 3 + row: col along s, row along t */
+		if (!bad && M_flat && qp_face_fastgrid) {
+			/* flat: the grid's points are bilinear midpoints of the corners, and under perspective the
+			   projection of a point a fraction w along A..B in view space is (pA zA (1-w) + pB zB w) /
+			   (zA (1-w) + zB w): exact from the 4 projected corners (the screen map is affine after
+			   the divide), no 9-point evaluation */
+			static const int G[4] = { 0, 6, 8, 2 };	/* corner k -> grid index */
+			double z0 = c[0].z, z1 = c[1].z, z2 = c[2].z, z3 = c[3].z, w;
+			for (k = 0; k < 4; k++) project(&c[k], p[G[k]]);
+			w = 1.0 / (z0 + z1); p[3][0] = (float)((p[0][0] * z0 + p[6][0] * z1) * w); p[3][1] = (float)((p[0][1] * z0 + p[6][1] * z1) * w);
+			w = 1.0 / (z3 + z2); p[5][0] = (float)((p[2][0] * z3 + p[8][0] * z2) * w); p[5][1] = (float)((p[2][1] * z3 + p[8][1] * z2) * w);
+			w = 1.0 / (z0 + z3); p[1][0] = (float)((p[0][0] * z0 + p[2][0] * z3) * w); p[1][1] = (float)((p[0][1] * z0 + p[2][1] * z3) * w);
+			w = 1.0 / (z1 + z2); p[7][0] = (float)((p[6][0] * z1 + p[8][0] * z2) * w); p[7][1] = (float)((p[6][1] * z1 + p[8][1] * z2) * w);
+			w = 1.0 / (z0 + z1 + z2 + z3);
+			p[4][0] = (float)((p[0][0] * z0 + p[6][0] * z1 + p[8][0] * z2 + p[2][0] * z3) * w);
+			p[4][1] = (float)((p[0][1] * z0 + p[6][1] * z1 + p[8][1] * z2 + p[2][1] * z3) * w);
+			projected = 1;
+			qp_face_fast_leaves++;
+			for (k = 0; k < 9 && !bad; k++)
+				if (p[k][0] < -2000.0f || p[k][0] > 2000.0f || p[k][1] < -2000.0f || p[k][1] > 2000.0f) bad = 1;
+		} else if (!bad) {	/* grid index col * 3 + row: col along s, row along t */
 			{	/* the face's surface over this leaf's (s, t) range */
 				int ci, ri;
 				for (ci = 0; ci < 3; ci++)
@@ -746,6 +786,7 @@ static void emit(const v3 *c, double s0, double s1, double t0, double t1, int de
 			for (k = 0; k < 9 && !bad; k++)
 				if (p[k][0] < -2000.0f || p[k][0] > 2000.0f || p[k][1] < -2000.0f || p[k][1] > 2000.0f) bad = 1;
 		}
+		LAP(1);
 		if (bad) {
 			if (depth >= MAX_FORCE_DEPTH) { qp_face_dropped++; return; }
 			split_s = split_t = 1;
@@ -788,6 +829,7 @@ static void emit(const v3 *c, double s0, double s1, double t0, double t1, int de
 			}
 		}
 	}
+	LAP(projected ? 2 : 1);	/* box and trim tests ran only for projected pieces */
 	if (split_s || split_t) {
 		v3 ch[4][4];
 		double cz[4], cs0[4], cs1[4], ct0[4], ct1[4], sm = (s0 + s1) * 0.5, tm = (t0 + t1) * 0.5;
@@ -816,6 +858,7 @@ static void emit(const v3 *c, double s0, double s1, double t0, double t1, int de
 		for (a = 0; a < nch; a++)	/* far first */
 			for (b = a + 1; b < nch; b++)
 				if (cz[order[b]] > cz[order[a]]) { int t = order[a]; order[a] = order[b]; order[b] = t; }
+		LAP(3);
 		for (a = 0; a < nch; a++) {
 			int i = order[a];
 			emit(ch[i], cs0[i], cs1[i], ct0[i], ct1[i], depth + 1);
@@ -852,11 +895,14 @@ static void emit(const v3 *c, double s0, double s1, double t0, double t1, int de
 			q[2][0] = p[6][0]; q[2][1] = p[6][1];	/* TR */
 			q[3][0] = p[8][0]; q[3][1] = p[8][1];	/* BR */
 			grow_points(q, 4, GROW);
+			LAP(4);
 			submit(&ref, (const float (*)[2])q, 4, F->t->alpha);
 		} else {
 			grow_points(p, 9, GROW);
+			LAP(4);
 			submit(&ref, (const float (*)[2])p, 9, F->t->alpha);
 		}
+		LAP(5);
 	}
 }
 
@@ -868,6 +914,7 @@ int qp_face(int seg, int side, int slot, int nv, g3s_point **pl, const g3s_uvl *
 	v3 c[4];
 	int k;
 	double t0 = nvd_rdtsc();
+	fp_last = t0;
 	if (!qp_face_on || (nv != 3 && nv != 4) || seg < 0 || seg >= MAX_SEG) return 0;
 	if (!Faces) Faces = (fface *)qp_alloc(MAX_SEG * 18 * sizeof(fface));
 	palette_check();
@@ -894,7 +941,9 @@ int qp_face(int seg, int side, int slot, int nv, g3s_point **pl, const g3s_uvl *
 		}
 		F = f;
 		if (!(nv == 4 && slot == 0 && curved_M(seg, side, c))) set_flat_M(c);
+		LAP(0);
 		emit(c, 0, 1, 0, 1, 0);
+		LAP(0);
 		qp_face_total++;
 		qp_face_cyc += nvd_rdtsc() - t0;
 		return 1;
