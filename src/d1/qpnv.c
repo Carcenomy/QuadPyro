@@ -36,6 +36,7 @@ void qp_face_flush(void);
 extern int qp_face_occ;
 void qp_face_set_waste(double px);
 void qp_face_set_density(double d);
+static void shot_parse(const char *s);
 void qp_face_set_level_slack(double f);
 void qp_face_set_depth_ratio(double r);
 
@@ -74,6 +75,7 @@ static void nv_open(void)
 	nv_up = 1;
 	atexit(nv_close);
 	if ((t = FindArg("-nvdump")) != 0 && Args[t + 1]) nv_dump = atoi(Args[t + 1]);
+	if ((t = FindArg("-nvshot")) != 0 && Args[t + 1]) shot_parse(Args[t + 1]);
 	if (FindArg("-nvflat")) qp_face_on = 0;	/* faces through Parallax's clipper as flat fans (stage 1) */
 	if (FindArg("-nvnosubmit")) qp_face_nosubmit = 1;
 	if (FindArg("-nvocc")) qp_face_occ = 1;	/* record the frame, drop pieces covered by later faces */
@@ -89,6 +91,67 @@ void qp_face_newframe(void);
 double qp_nv_texels, qp_nv_submit_cyc, qp_nv_fill;	/* whole run: texels; CPU cycles inside draw calls; clipped bounding fill (px) */	/* whole run: texels streamed */
 long qp_nv_qp, qp_nv_bp, qp_nv_oor;	/* whole run: QTex / BTex patches, patches refused (out of range) */
 double qp_nv_wait_total;	/* ms spent waiting on the card, whole run (qptdemo.c reports it) */
+
+/* -nvshot N[,N...]: screenshots of those frames as shotNNNNN.bmp in the working directory (on Wub, the
+   build folder on the share, so they come back with the logs). NV1: what the screen shows, read back
+   through GDI after the flip has had time to happen (a few vblanks; the timing of that frame suffers).
+   SIM: the simulator's frame. */
+#define MAX_SHOTS 32
+static int shots[MAX_SHOTS], nshots;
+static void shot_parse(const char *s)
+{
+	while (*s && nshots < MAX_SHOTS) {
+		shots[nshots++] = atoi(s);
+		while (*s && *s != ',') s++;
+		if (*s == ',') s++;
+	}
+}
+static int shot_wanted(int f) { int i; for (i = 0; i < nshots; i++) if (shots[i] == f) return 1; return 0; }
+static void shot(int f)
+{
+	char name[32];
+	sprintf(name, "shot%05d.bmp", f);
+#ifdef QP_NV1
+	{
+		HDC sdc, mdc;
+		HBITMAP bmp, old;
+		BITMAPINFO bi;
+		void *bits = NULL;
+		int w = 640, h = 480, ok = 0;
+		Sleep(60);	/* the flip happens at the next vblank */
+		memset(&bi, 0, sizeof(bi));
+		bi.bmiHeader.biSize = sizeof(bi.bmiHeader); bi.bmiHeader.biWidth = w; bi.bmiHeader.biHeight = h;
+		bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 24; bi.bmiHeader.biCompression = BI_RGB;
+		sdc = GetDC(NULL);
+		mdc = CreateCompatibleDC(sdc);
+		bmp = CreateDIBSection(sdc, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
+		if (mdc && bmp && bits) {
+			old = (HBITMAP)SelectObject(mdc, bmp);
+			ok = BitBlt(mdc, 0, 0, w, h, sdc, 0, 0, SRCCOPY);
+			GdiFlush();
+			SelectObject(mdc, old);
+		}
+		if (ok) {
+			FILE *fp = fopen(name, "wb");
+			if (fp) {
+				BITMAPFILEHEADER fh;
+				int size = ((w * 3 + 3) & ~3) * h;
+				memset(&fh, 0, sizeof(fh));
+				fh.bfType = 0x4d42; fh.bfOffBits = sizeof(fh) + sizeof(bi.bmiHeader); fh.bfSize = fh.bfOffBits + size;
+				fwrite(&fh, sizeof(fh), 1, fp); fwrite(&bi.bmiHeader, sizeof(bi.bmiHeader), 1, fp); fwrite(bits, size, 1, fp);
+				fclose(fp);
+			} else ok = 0;
+		}
+		fprintf(stderr, "qpnv: frame %d: screenshot %s %s (GDI screen copy)\n", f, name, ok ? "written" : "FAILED");
+		if (bmp) DeleteObject(bmp);
+		if (mdc) DeleteDC(mdc);
+		ReleaseDC(NULL, sdc);
+	}
+#else
+	nvd_write_bmp(name);
+	fprintf(stderr, "qpnv: frame %d: screenshot %s written (simulator frame)\n", f, name);
+#endif
+}
 
 /* frame boundary (called once per game frame, from calc_frame_time via the timedemo hook) */
 void qp_nv_frame(void)
@@ -108,6 +171,7 @@ void qp_nv_frame(void)
 		nvd_write_bmp("nvframe.bmp");
 		fprintf(stderr, "qpnv: frame %d written to nvframe.bmp\n", nv_frame);
 	}
+	if (shot_wanted(nv_frame)) shot(nv_frame);
 	nv_frame++;
 	qp_nv_wait_total += nvd_wait_ms();
 	qp_nv_qp += Nvd.qpatches; qp_nv_bp += Nvd.bpatches; qp_nv_texels += Nvd.texels; qp_nv_oor += Nvd.oor; qp_nv_submit_cyc += Nvd.submit_cyc; qp_nv_fill += Nvd.fillpx;
