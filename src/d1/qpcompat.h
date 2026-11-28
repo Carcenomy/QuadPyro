@@ -89,6 +89,7 @@ void qp_timedemo_end(void);
 void qp_render_canvas_key(void);
 void qp_nv_frame(void);	/* qpnv.c */
 extern int qp_dac_flashing;	/* qpplat.c */
+int qp_view_main(void);	/* qpview.c: -qpview, the model viewer */
 void qp_clear_3d_canvas(void);	/* qpover.c */
 struct _grs_canvas;
 void qp_model_picture(struct _grs_canvas *temp, struct _grs_canvas *dest);	/* qpover.c */

@@ -423,13 +423,37 @@ static void mid(v3 *r, const v3 *a, const v3 *b) { r->x = (a->x + b->x) * 0.5; r
    same way (Lagrange basis), so a leaf is that surface's own sub-grid. Flat faces: the bilinear
    grid of their corners, where this reproduces the linear subdivision exactly. ---- */
 static v3 M[9];
-static int M_flat;	/* M is the bilinear grid of its corners (set_flat_M): evalM is bilinear and a piece's
+/* the surface in power form, PPK[s power][t power][x y z], made when first needed for a curved M: the
+   Lagrange basis 2s^2-3s+1, -4s^2+4s, 2s^2-s multiplied out (Wub 230327: the grid stage was 7 ms a
+   frame; this is 8 multiply-adds a coordinate instead of ~50 operations) */
+static double PK[3][3][3];
+static int Kok;
+static int M_flat;
+static void make_K(void)
+{
+	int d, i, l;
+	for (d = 0; d < 3; d++) {
+		double A[3][3];	/* A[i][l]: column i (s) as a polynomial in t */
+		for (i = 0; i < 3; i++) {
+			const double *m0 = &M[i * 3 + 0].x, *m1 = &M[i * 3 + 1].x, *m2 = &M[i * 3 + 2].x;
+			A[i][0] = m0[d];
+			A[i][1] = -3.0 * m0[d] + 4.0 * m1[d] - m2[d];
+			A[i][2] = 2.0 * m0[d] - 4.0 * m1[d] + 2.0 * m2[d];
+		}
+		for (l = 0; l < 3; l++) {
+			PK[0][l][d] = A[0][l];
+			PK[1][l][d] = -3.0 * A[0][l] + 4.0 * A[1][l] - A[2][l];
+			PK[2][l][d] = 2.0 * A[0][l] - 4.0 * A[1][l] + 2.0 * A[2][l];
+		}
+	}
+	Kok = 1;
+}	/* M is the bilinear grid of its corners (set_flat_M): evalM is bilinear and a piece's
 	   projected grid follows from its projected corners (emit) */
 int qp_face_fastgrid = 1;	/* -nvslowgrid: 0 */
 long qp_face_fast_leaves;
 static void set_flat_M(const v3 *c)
 {
-	M_flat = 1;
+	M_flat = 1; Kok = 0;
 	M[0] = c[0]; M[6] = c[1]; M[8] = c[2]; M[2] = c[3];
 	mid(&M[3], &c[0], &c[1]); mid(&M[5], &c[3], &c[2]); mid(&M[1], &c[0], &c[3]); mid(&M[7], &c[1], &c[2]);
 	mid(&M[4], &M[3], &M[5]);
@@ -446,13 +470,37 @@ static void evalM(double s, double t, v3 *o)
 		o->z = a * M[0].z + b * M[6].z + c * M[8].z + d * M[2].z;
 		return;
 	}
-	lag(s, bs); lag(t, bt);
-	o->x = o->y = o->z = 0;
-	for (i = 0; i < 3; i++)
-		for (j = 0; j < 3; j++) {
-			double w = bs[i] * bt[j];
-			o->x += w * M[i * 3 + j].x; o->y += w * M[i * 3 + j].y; o->z += w * M[i * 3 + j].z;
+	if (!Kok) make_K();
+	(void)bs; (void)bt; (void)i; (void)j;
+	{
+		double q0x = PK[0][0][0] + t * (PK[0][1][0] + t * PK[0][2][0]), q1x = PK[1][0][0] + t * (PK[1][1][0] + t * PK[1][2][0]), q2x = PK[2][0][0] + t * (PK[2][1][0] + t * PK[2][2][0]);
+		double q0y = PK[0][0][1] + t * (PK[0][1][1] + t * PK[0][2][1]), q1y = PK[1][0][1] + t * (PK[1][1][1] + t * PK[1][2][1]), q2y = PK[2][0][1] + t * (PK[2][1][1] + t * PK[2][2][1]);
+		double q0z = PK[0][0][2] + t * (PK[0][1][2] + t * PK[0][2][2]), q1z = PK[1][0][2] + t * (PK[1][1][2] + t * PK[1][2][2]), q2z = PK[2][0][2] + t * (PK[2][1][2] + t * PK[2][2][2]);
+		o->x = q0x + s * (q1x + s * q2x); o->y = q0y + s * (q1y + s * q2y); o->z = q0z + s * (q1z + s * q2z);
+	}
+}
+/* the 3x3 grid over [s0,s1] x [t0,t1] (index col * 3 + row): the t polynomials once per row */
+static void grid9(double s0, double s1, double t0, double t1, v3 *g)
+{
+	double sv[3], tv[3];
+	int r, c;
+	if (M_flat) {
+		for (c = 0; c < 3; c++) for (r = 0; r < 3; r++) evalM(s0 + (s1 - s0) * c * 0.5, t0 + (t1 - t0) * r * 0.5, &g[c * 3 + r]);
+		return;
+	}
+	if (!Kok) make_K();
+	sv[0] = s0; sv[1] = (s0 + s1) * 0.5; sv[2] = s1; tv[0] = t0; tv[1] = (t0 + t1) * 0.5; tv[2] = t1;
+	for (r = 0; r < 3; r++) {
+		double t = tv[r], q[3][3];
+		int k, d;
+		for (k = 0; k < 3; k++) for (d = 0; d < 3; d++) q[k][d] = PK[k][0][d] + t * (PK[k][1][d] + t * PK[k][2][d]);
+		for (c = 0; c < 3; c++) {
+			double S = sv[c];
+			g[c * 3 + r].x = q[0][0] + S * (q[1][0] + S * q[2][0]);
+			g[c * 3 + r].y = q[0][1] + S * (q[1][1] + S * q[2][1]);
+			g[c * 3 + r].z = q[0][2] + S * (q[1][2] + S * q[2][2]);
 		}
+	}
 }
 
 /* ---- curved mine sides (the old native renderer's, src/nr.c): where two panels meet at under
@@ -462,7 +510,7 @@ static void evalM(double s, double t, v3 *o)
 int qp_face_curves = 1;	/* -nvflatwalls: 0 */
 static double curve_deg = 30.0;	/* -nvcurvedeg D. L1: the round room by the energy centre turns 22-26 deg a panel; real corners are 41-46 */
 void qp_face_set_curve_deg(double d) { if (d >= 0 && d < 90) curve_deg = d; }
-long qp_face_curved, qp_face_curve_mismatch;	/* whole run: curved sides drawn; sides whose corners were not in side order */
+long qp_face_curved, qp_face_curve_mismatch, qp_face_curve_flat;	/* + curved sides drawn flat (bend under half a pixel) */	/* whole run: curved sides drawn; sides whose corners were not in side order */
 #define ADJ 24
 static int *Adj, *NAdj, adj_level = -1, adj_nseg = -1, adj_nvert;
 typedef struct { double x, y, z; } d3;
@@ -565,20 +613,36 @@ static int curved_M(int seg, int side, const v3 *c)
 			if (e < 0.01) EdgeOk[idx] = 2;
 		}
 	}
-	if (EdgeOk[idx] == 2) return 0;
-	{	/* the corners we were handed must be this side's vertices in Side_to_verts order */
+	if (EdgeOk[idx] == 2 || EdgeOk[idx] == 4) return 0;
+	if (EdgeOk[idx] == 1) {	/* once per side: the corners we are handed must be its vertices in Side_to_verts order */
 		v3 a, b;
 		to_view(vtx(v[0]), &a); to_view(vtx(v[2]), &b);
 		if (fabs(a.x - c[0].x) + fabs(a.y - c[0].y) + fabs(a.z - c[0].z) > 0.05
-		 || fabs(b.x - c[2].x) + fabs(b.y - c[2].y) + fabs(b.z - c[2].z) > 0.05) { qp_face_curve_mismatch++; return 0; }
+		 || fabs(b.x - c[2].x) + fabs(b.y - c[2].y) + fabs(b.z - c[2].z) > 0.05) { qp_face_curve_mismatch++; EdgeOk[idx] = 4; return 0; }
+		EdgeOk[idx] = 3;
 	}
-	M_flat = 0;
+	M_flat = 0; Kok = 0;
 	M[0] = c[0]; M[6] = c[1]; M[8] = c[2]; M[2] = c[3];
 	to_view(em[0], &M[3]); to_view(em[1], &M[5]); to_view(em[2], &M[1]); to_view(em[3], &M[7]);
 	for (k = 0; k < 1; k++) {	/* centre: the edges' midpoints doubled minus the corners (bilinear-consistent) */
 		M[4].x = (M[1].x + M[3].x + M[5].x + M[7].x) * 0.5 - (M[0].x + M[2].x + M[6].x + M[8].x) * 0.25;
 		M[4].y = (M[1].y + M[3].y + M[5].y + M[7].y) * 0.5 - (M[0].y + M[2].y + M[6].y + M[8].y) * 0.25;
 		M[4].z = (M[1].z + M[3].z + M[5].z + M[7].z) * 0.5 - (M[0].z + M[2].z + M[6].z + M[8].z) * 0.25;
+	}
+	{	/* the bend on screen: each edge midpoint's distance from its chord's (the centre's is at most
+		   twice the largest), over the nearest corner's depth; under half a pixel the side is drawn flat
+		   (the fast grid; Wub 230327: the grid stage, mostly curved sides, was 7 ms a frame) */
+		double dev = 0, zmin = c[0].z, f = cw2 * scx > ch2 * scy ? cw2 * scx : ch2 * scy, e;
+		static const int EM[4][3] = { { 3, 0, 6 }, { 5, 2, 8 }, { 1, 0, 2 }, { 7, 6, 8 } };
+		for (k = 1; k < 4; k++) if (c[k].z < zmin) zmin = c[k].z;
+		for (k = 0; k < 4; k++) {
+			const v3 *m = &M[EM[k][0]], *a = &M[EM[k][1]], *b = &M[EM[k][2]];
+			double dx = m->x - (a->x + b->x) * 0.5, dy = m->y - (a->y + b->y) * 0.5, dz = m->z - (a->z + b->z) * 0.5;
+			e = dx * dx + dy * dy + dz * dz;
+			if (e > dev) dev = e;
+		}
+		dev = 2.0 * sqrt(dev);
+		if (zmin > NEAR_Z && dev * f < 0.5 * zmin) { qp_face_curve_flat++; return 0; }
 	}
 	bent = 1;
 	qp_face_curved++;
@@ -707,6 +771,24 @@ static void submit(const nvtexref *ref, const float (*p)[2], int n, int alpha)
 	}
 }
 
+/* a trim (split of a piece mostly outside the window) costs ~2 more pieces of CPU work (Wub 230327:
+   ~25-35 us) and saves streaming the texels of the part that does not show (0.107 us each): only when
+   the texels it saves (estimated from the piece's screen size and level) exceed trim_tex */
+static double trim_tex = 300.0;	/* -nvtrimtex N (0: trim whenever mostly outside, as before) */
+void qp_face_set_trim_tex(double n) { trim_tex = n >= 0 ? n : 0; }
+long qp_face_trims_skipped;
+static int trim_pays(const float (*p)[2], int ns, int nt, double shown, double box)
+{
+	double ls = len2d(p[0], p[6]), lt = len2d(p[0], p[2]), l, ws, wt;
+	if (trim_tex <= 0) return 1;
+	l = len2d(p[2], p[8]); if (l > ls) ls = l;
+	l = len2d(p[6], p[8]); if (l > lt) lt = l;
+	ws = ls * DENSITY; if (ws > ns) ws = ns;
+	wt = lt * DENSITY; if (wt > nt) wt = nt;
+	if (ws * wt * (1.0 - shown / box) > trim_tex) return 1;
+	qp_face_trims_skipped++;
+	return 0;
+}
 static double ratio(double a, double b) { return a > b ? a / b : b / a; }
 static double split_waste = 3000.0;	/* -nvwaste PX: bounding-box px a split must save (0: no box splits) */
 void qp_face_set_waste(double px) { split_waste = px > 0 ? px : 1e18; }
@@ -776,11 +858,7 @@ static void emit(const v3 *c, double s0, double s1, double t0, double t1, int de
 			for (k = 0; k < 9 && !bad; k++)
 				if (p[k][0] < -2000.0f || p[k][0] > 2000.0f || p[k][1] < -2000.0f || p[k][1] > 2000.0f) bad = 1;
 		} else if (!bad) {	/* grid index col * 3 + row: col along s, row along t */
-			{	/* the face's surface over this leaf's (s, t) range */
-				int ci, ri;
-				for (ci = 0; ci < 3; ci++)
-					for (ri = 0; ri < 3; ri++) evalM(s0 + (s1 - s0) * ci * 0.5, t0 + (t1 - t0) * ri * 0.5, &g[ci * 3 + ri]);
-			}
+			grid9(s0, s1, t0, t1, g);	/* the face's surface over this leaf's (s, t) range */
 			for (k = 0; k < 9; k++) project(&g[k], p[k]);
 			projected = 1;
 			for (k = 0; k < 9 && !bad; k++)
@@ -809,7 +887,7 @@ static void emit(const v3 *c, double s0, double s1, double t0, double t1, int de
 			qp_face_clipped_px += (double)(bx1 - bx0) * (by1 - by0) - (double)(ub[2] - ub[0]) * (ub[3] - ub[1]);
 			lclip[0] = ub[0]; lclip[1] = ub[1]; lclip[2] = ub[2]; lclip[3] = ub[3];
 			ix = ub[2] - ub[0]; iy = ub[3] - ub[1];
-			if (depth < MAX_DEPTH && (ns >= 8 || nt >= 8) && (x1 - x0) * (y1 - y0) > 2.0 * ix * iy + 64.0) {	/* mostly hidden or outside: trim */
+			if (depth < MAX_DEPTH && (ns >= 8 || nt >= 8) && (x1 - x0) * (y1 - y0) > 2.0 * ix * iy + 64.0 && trim_pays(p, ns, nt, ix * iy, (x1 - x0) * (y1 - y0))) {	/* mostly hidden or outside: trim */
 				double es = len2d(p[0], p[6]) + len2d(p[2], p[8]), et = len2d(p[0], p[2]) + len2d(p[6], p[8]);
 				if ((es >= et && ns >= 8) || nt < 8) split_s = 1; else split_t = 1;
 				qp_face_trims++;
@@ -850,10 +928,18 @@ static void emit(const v3 *c, double s0, double s1, double t0, double t1, int de
 			cs0[1] = s0; cs1[1] = s1; ct0[1] = tm; ct1[1] = t1;
 			nch = 2;
 		}
-		for (a = 0; a < nch; a++) {	/* corners on the face's surface (flat faces: the old midpoints) */
-			evalM(cs0[a], ct0[a], &ch[a][0]); evalM(cs1[a], ct0[a], &ch[a][1]);
-			evalM(cs1[a], ct1[a], &ch[a][2]); evalM(cs0[a], ct1[a], &ch[a][3]);
-		}
+		if (projected && !M_flat) {	/* the grid this piece just evaluated holds every child corner */
+#define GI(sv, tv) (((sv) == s0 ? 0 : (sv) == s1 ? 2 : 1) * 3 + ((tv) == t0 ? 0 : (tv) == t1 ? 2 : 1))
+			for (a = 0; a < nch; a++) {
+				ch[a][0] = g[GI(cs0[a], ct0[a])]; ch[a][1] = g[GI(cs1[a], ct0[a])];
+				ch[a][2] = g[GI(cs1[a], ct1[a])]; ch[a][3] = g[GI(cs0[a], ct1[a])];
+			}
+#undef GI
+		} else
+			for (a = 0; a < nch; a++) {	/* corners on the face's surface (flat faces: the old midpoints) */
+				evalM(cs0[a], ct0[a], &ch[a][0]); evalM(cs1[a], ct0[a], &ch[a][1]);
+				evalM(cs1[a], ct1[a], &ch[a][2]); evalM(cs0[a], ct1[a], &ch[a][3]);
+			}
 		for (a = 0; a < nch; a++) { cz[a] = ch[a][0].z + ch[a][1].z + ch[a][2].z + ch[a][3].z; order[a] = a; }
 		for (a = 0; a < nch; a++)	/* far first */
 			for (b = a + 1; b < nch; b++)

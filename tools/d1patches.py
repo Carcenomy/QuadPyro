@@ -14,6 +14,8 @@ Force-included into every file: src/d1/qpcompat.h (DOS keywords, REGS/int386 tha
 """
 
 PATCHES = [
+    # ---- the model viewer (src/d1/qpview.c): -qpview runs it instead of the menus ----
+    ('MAIN/INFERNO.C', '\tbuild_mission_list(0);\t\t// This also loads mission 0.', '\tbuild_mission_list(0);\t\t// This also loads mission 0.\n\tif (qp_view_main()) exit(0);\t/* qp: the model viewer; exit() runs atexit (NvClose), skipping the order screen */', 1),
     # ---- palette flashes: gr_palette_step_up's DAC writes are marked, so the NV1 2D layer can keep
     # the static cockpit on the un-flashed palette (src/d1/qpover.c) ----
     ('2D/PALETTE.C', '\tlast_b = b;\n\n\toutp( 0x3c6, 0xff );', '\tlast_b = b;\n\n\tqp_dac_flashing = 1;	/* qp */\n\toutp( 0x3c6, 0xff );', 1),
@@ -101,7 +103,7 @@ REGEX = [
      '\t\tif (Newdemo_state == ND_STATE_PLAYBACK) Function_mode = FMODE_GAME;\n\t} else if (Auto_demo)\t{\n'
      '\t\tnewdemo_start_playback("DESCENT.DEM");', 1),
     ('MAIN/INFERNO.C', r'if \(!Auto_demo\) \t\{\n\t\tkey_flush\(\);\n\t\tRegisterPlayer\(\);',
-     'if (!Auto_demo && !qp_timedemo_name()) \t{	/* qp: no pilot prompt when timing, as for -autodemo */\n\t\tkey_flush();\n\t\tRegisterPlayer();', 1),
+     'if (!Auto_demo && !qp_timedemo_name() && !FindArg("-qpview")) \t{	/* qp: no pilot prompt when timing or viewing models, as for -autodemo */\n\t\tkey_flush();\n\t\tRegisterPlayer();', 1),
     ('MAIN/NEWDEMO.C', r'if \(\(playback_style == NORMAL_PLAYBACK\) && \(NewdemoFrameCount > 10\)\)',
      'if (!qp_timedemo_on && (playback_style == NORMAL_PLAYBACK) && (NewdemoFrameCount > 10))	/* qp */', 2),
     ('MAIN/NEWDEMO.C', r'^(void newdemo_stop_playback\(\)\s*\{)', r'\1\n\tqp_timedemo_end();	/* qp: report and exit when timing */', 1),

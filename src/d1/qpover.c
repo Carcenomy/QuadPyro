@@ -47,6 +47,9 @@ double qp_spr_texels, qp_ov_texels;
 int qp_over_nosend;	/* -nv2dnosend: all 2D-layer work, no patches sent (its CPU cost alone) */
 int qp_over_opaque;	/* -nv2dopaque: tiles over the 3D sent as plain patches (wrong picture; timing the cutout class) */
 int qp_over_on = 1;
+int qp_over_flashwin;	/* -nv2dflashwin: palette flashes in the 3D window only (static tiles keep the un-flashed
+	   palette and are not resent); default: the whole screen flashes, as on DOS (the cockpit is resent on
+	   frames where the palette changes: ~21k texels) */
 int qp_spr_off;	/* -nvnosprite: sprites not drawn (timing) */	/* -nv2doff: no 2D layer (the 3D window and black, as before) */
 
 /* Palettes, RGB555 from the emulated VGA DAC (qpplat.c): Raw555 = what the DAC shows now (fades and the
@@ -223,7 +226,10 @@ void qp_overlay(void)
 		if (w > 0) { win[0] = x; win[1] = y; win[2] = x + w; win[3] = y + h; have3d = 1; }
 	}
 	if (memcmp(win, last_win, sizeof(win))) { memcpy(last_win, win, sizeof(win)); memset(held, 0xff, sizeof(held)); }
-	if (base_sent != qp_dac_base_gen) { base_sent = qp_dac_base_gen; memset(held, 0xff, sizeof(held)); }	/* a load or fade: everything again */
+	{	/* a palette change shows everywhere (a load, fade or flash); -nv2dflashwin: loads and fades only */
+		int g = qp_over_flashwin ? qp_dac_base_gen : qp_dac_gen;
+		if (base_sent != g) { base_sent = g; memset(held, 0xff, sizeof(held)); }
+	}	/* a load or fade: everything again */
 	qp_face_clip_none();
 	for (ty = 0; ty < NTY; ty++) {
 		int kind[NTX], y0 = ty * TH;
@@ -258,7 +264,7 @@ void qp_overlay(void)
 				if (k < n * 2) break;
 				n *= 2;
 			}
-			draw_run(tx, ty, n, kind[tx] == 1 ? Raw555 : Base555);
+			draw_run(tx, ty, n, kind[tx] == 1 || !qp_over_flashwin ? Raw555 : Base555);
 			tx += n;
 		}
 	}
