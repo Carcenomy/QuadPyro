@@ -17,6 +17,11 @@ copy /y "%SRC%\qpnv1.exe" "%DST%\" >nul
 if errorlevel 1 goto nonv
 copy /y "%SRC%\buildnv.log" "%DST%\" >nul
 copy /y "%~dp0runnv1.bat" "%DST%\" >nul
+rem 8-bit texture test (tools\buildnv8.bat), if built
+if not exist "%SRC%\nv8test.exe" goto nonv8
+copy /y "%SRC%\nv8test.exe" "%DST%\" >nul
+copy /y "%~dp0runnv8.bat" "%DST%\" >nul
+:nonv8
 rem Parallax's game on the NV1 (tools\d1port.py + d1link.py), if built; DESCENT.DEM is never staged either
 if not exist "%SRC%\d1nv1.exe" goto nod1
 copy /y "%SRC%\d1nv1.exe" "%DST%\" >nul
