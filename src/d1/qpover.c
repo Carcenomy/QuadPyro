@@ -171,16 +171,6 @@ void qp_render_canvas_key(void)
 static ubyte Shadow[2][200][320];	/* what each NV1 buffer holds outside the 3D window */
 static int shadow_ok[2], shadow_gen, last_win[4] = { -1, -1, -1, -1 };
 static u16 runbuf[16 * TW * TH];
-static int hole[4], hole_ok;	/* last frame: the box of the 3D canvas that shows 3D (holds 255), 320x200 px, exclusive */
-
-/* qpface.c: the 3D is clipped to this (the cockpit's hole); 0: no box (draw the whole canvas) */
-int qp_over_hole(int *x0, int *y0, int *x1, int *y1)
-{
-	if (!qp_over_on || !hole_ok) return 0;
-	*x0 = hole[0]; *y0 = hole[1]; *x1 = hole[2]; *y1 = hole[3];
-	return 1;
-}
-
 static void draw_run(const ubyte *scr, int tx, int ty, int n, int cut)
 {
 	nvtexref r;
@@ -203,55 +193,56 @@ static void draw_run(const ubyte *scr, int tx, int ty, int n, int cut)
 	qp_ov_patches++; qp_ov_texels += (double)W * TH;
 }
 
-/* at the flip, after the 3D (qpnv.c) */
+/* at the flip, after the 3D (qpnv.c). Wub 175516: the byte-at-a-time version cost ~7 ms a frame of
+   CPU; this one compares 32 bits at a time and touches the shadow only outside the 3D window. */
+double qp_ov_cyc;	/* whole run: CPU cycles in qp_overlay (incl. sending) */
 void qp_overlay(void)
 {
 	const ubyte *scr = qp_screen_base();
-	int b = nvd_is_hw() ? (nv_frame & 1) : 0, win[4] = { 0, 0, 0, 0 }, have3d, tx, ty, k;
+	int b = nvd_is_hw() ? (nv_frame & 1) : 0, win[4] = { 0, 0, 0, 0 }, have3d = 0, tx, ty, k;
+	double t0;
 	if (!qp_over_on || !scr || qp_screen_w != 320 || qp_screen_h != 200) return;	/* game screen modes only (320x200) */
+	t0 = nvd_rdtsc();
 	palette_check();
-	have3d = 0;
+	if (pal_gen != shadow_gen) { shadow_ok[0] = shadow_ok[1] = 0; shadow_gen = pal_gen; }
 	{
 		int x, y, w, h;
 		qp_face_saw_3d(&x, &y, &w, &h);
 		if (w > 0) { win[0] = x; win[1] = y; win[2] = x + w; win[3] = y + h; have3d = 1; }
 	}
-	if (pal_gen != shadow_gen) { shadow_ok[0] = shadow_ok[1] = 0; shadow_gen = pal_gen; }
-	if (memcmp(win, last_win, sizeof(win))) { shadow_ok[0] = shadow_ok[1] = 0; memcpy(last_win, win, sizeof(win)); hole_ok = 0; }
-	{	/* this frame's hole: where the 3D window holds 255 */
-		int x, y, h0 = 320, h1 = 200, h2 = 0, h3 = 0, valid = hole_ok;
-		for (y = win[1]; y < win[3]; y++) {
-			const ubyte *row = scr + y * 320;
-			for (x = win[0]; x < win[2]; x++)
-				if (row[x] == 255) {
-					if (x < h0) h0 = x;
-					if (y < h1) h1 = y;
-					if (x >= h2) h2 = x + 1;
-					h3 = y + 1;
-				}
-		}
-		if (have3d && h2 > h0) {
-			if (valid && (h0 < hole[0] || h1 < hole[1] || h2 > hole[2] || h3 > hole[3])) valid = 0;	/* grew: this frame's 3D was clipped short */
-			hole[0] = h0; hole[1] = h1; hole[2] = h2; hole[3] = h3; hole_ok = 1;
-			win[0] = h0; win[1] = h1; win[2] = h2; win[3] = h3;	/* tiles beyond the hole are static */
-			if (!valid) shadow_ok[0] = shadow_ok[1] = 0;
-		} else hole_ok = 0;
-	}
+	if (memcmp(win, last_win, sizeof(win))) { shadow_ok[0] = shadow_ok[1] = 0; memcpy(last_win, win, sizeof(win)); }
 	qp_face_clip_none();
 	for (ty = 0; ty < NTY; ty++) {
-		int kind[NTX];
+		int kind[NTX], y0 = ty * TH;
+		int rows_in = have3d && y0 < win[3] && y0 + TH > win[1];
 		for (tx = 0; tx < NTX; tx++) {
-			int x0 = tx * TW, y0 = ty * TH, inside = have3d && x0 < win[2] && x0 + TW > win[0] && y0 < win[3] && y0 + TH > win[1];
-			int any255 = 0, all255 = 1, changed = !shadow_ok[b], y;
-			for (y = 0; y < TH; y++) {
-				const ubyte *row = scr + (y0 + y) * 320 + x0;
-				int x;
-				for (x = 0; x < TW; x++) { if (row[x] == 255) any255 = 1; else all255 = 0; }
-				if (!changed && memcmp(row, &Shadow[b][y0 + y][x0], TW)) changed = 1;
-				memcpy(&Shadow[b][y0 + y][x0], row, TW);
+			int x0 = tx * TW, y;
+			if (rows_in && x0 < win[2] && x0 + TW > win[0]) {	/* over the 3D: drawn unless it is all 255 */
+				const unsigned *p = (const unsigned *)(scr + y0 * 320 + x0);
+				unsigned a = 0xffffffffu;
+				for (y = 0; y < TH; y++, p += 320 / 4) a &= p[0] & p[1] & p[2] & p[3];
+				kind[tx] = a == 0xffffffffu ? 0 : 2;
+			} else {	/* outside: sent when it differs from what this buffer holds */
+				const unsigned *p = (const unsigned *)(scr + y0 * 320 + x0);
+				unsigned *s = (unsigned *)&Shadow[b][y0][x0];
+				unsigned d = 0;
+				if (shadow_ok[b])
+					for (y = 0; y < TH; y++, p += 320 / 4, s += 320 / 4) d |= (p[0] ^ s[0]) | (p[1] ^ s[1]) | (p[2] ^ s[2]) | (p[3] ^ s[3]);
+				if (!shadow_ok[b] || d) {
+					int any255 = 0;
+					p = (const unsigned *)(scr + y0 * 320 + x0);
+					s = (unsigned *)&Shadow[b][y0][x0];
+					for (y = 0; y < TH; y++, p += 320 / 4, s += 320 / 4) {
+						int i;
+						for (i = 0; i < 4; i++) {
+							unsigned v = p[i], t = ~v;	/* a byte of v is 255 iff that byte of t is 0 */
+							if ((t - 0x01010101u) & ~t & 0x80808080u) any255 = 1;
+							s[i] = v;
+						}
+					}
+					kind[tx] = any255 ? 2 : 1;
+				} else kind[tx] = 0;
 			}
-			if (inside) kind[tx] = all255 ? 0 : 2;	/* over the 3D: all as cutouts, so struts and text merge into longer runs */
-			else kind[tx] = !changed ? 0 : any255 ? 2 : 1;
 		}
 		for (tx = 0; tx < NTX; ) {	/* runs of one kind, 1/2/4/8/16 tiles */
 			int n = 1;
@@ -266,4 +257,5 @@ void qp_overlay(void)
 		}
 	}
 	shadow_ok[b] = 1;
+	qp_ov_cyc += nvd_rdtsc() - t0;
 }

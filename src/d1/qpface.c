@@ -202,7 +202,6 @@ static double wl, wt, wr, wb;	/* window in canvas px, edges (exclusive right / b
 static int clear_left, cleared_frame = -1, clear_req, clr[4];
 static int saw3d[4];
 extern int qp_over_on;
-int qp_over_hole(int *x0, int *y0, int *x1, int *y1);	/* qpover.c */
 static void view_setup(int l, int t, int r, int bt)
 {
 	grs_bitmap *b = &grd_curcanv->cv_bitmap;
@@ -232,17 +231,6 @@ static void view_setup(int l, int t, int r, int bt)
 	if (r > b->bm_w - 1) r = b->bm_w - 1;
 	if (bt > b->bm_h - 1) bt = b->bm_h - 1;
 	wl = l; wt = t; wr = r + 1; wb = bt + 1;
-	{	/* the 2D layer's hole (cockpit): nothing of the 3D shows beyond it */
-		int h0, h1, h2, h3;
-		if (qp_over_hole(&h0, &h1, &h2, &h3)) {
-			if (wl < h0 - ox) wl = h0 - ox;
-			if (wt < h1 - oy) wt = h1 - oy;
-			if (wr > h2 - ox) wr = h2 - ox;
-			if (wb > h3 - oy) wb = h3 - oy;
-			if (wr < wl) wr = wl;
-			if (wb < wt) wb = wt;
-		}
-	}
 	cx0 = rnd((ox + wl) * scx); cy0 = rnd((oy + wt) * scy); cx1 = rnd((ox + wr) * scx); cy1 = rnd((oy + wb) * scy);
 	if (cx0 < 0) cx0 = 0;
 	if (cy0 < 0) cy0 = 0;
