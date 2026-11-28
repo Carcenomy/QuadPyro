@@ -67,6 +67,8 @@ static void nv_open(void)
 	nvd_begin_frame();
 }
 
+double qp_nv_wait_total;	/* ms spent waiting on the card, whole run (qptdemo.c reports it) */
+
 /* frame boundary (called once per game frame, from calc_frame_time via the timedemo hook) */
 void qp_nv_frame(void)
 {
@@ -85,7 +87,8 @@ void qp_nv_frame(void)
 		fprintf(stderr, "qpnv: frame %d written to nvframe.bmp\n", nv_frame);
 	}
 	nv_frame++;
-	nvd_begin_frame();
+	qp_nv_wait_total += nvd_wait_ms();	/* this frame's waits on the card (previous flip's vblank, queue) */
+	nvd_begin_frame();	/* resets the device's per-frame wait */
 }
 
 /* average colour of a bitmap (palette, 6-bit) -> cached per bitmap */

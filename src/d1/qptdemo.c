@@ -13,6 +13,7 @@ extern char *Args[];
 extern fix nd_recorded_time;	/* NEWDEMO.C: the last frame's recorded time */
 extern fix nd_recorded_total;	/* NEWDEMO.C: recorded time so far */
 extern long qp_total_tmap, qp_total_flat, qp_total_poly;	/* qptmap.c */
+extern double qp_nv_wait_total;	/* qpnv.c: ms waiting on the card (vblank flips), whole run */
 
 void qp_nv_frame(void);
 int qp_timedemo_on;
@@ -67,11 +68,11 @@ void qp_timedemo_end(void)
 	if (!qp_timedemo_on) return;
 	secs = td_frames > 1 ? (double)(td_last.QuadPart - td_start.QuadPart) / (double)td_freq.QuadPart : 0;
 	if (!GetComputerNameA(host, &hl)) strcpy(host, "UNKNOWN");
-	sprintf(line, "timedemo host=%s build=%s_%s %s frames=%ld seconds=%.3f fps=%.2f recorded_seconds=%.3f tmap=%ld flat=%ld upoly=%ld "
+	sprintf(line, "timedemo host=%s build=%s_%s %s frames=%ld seconds=%.3f fps=%.2f recorded_seconds=%.3f wait_seconds=%.3f tmap=%ld flat=%ld upoly=%ld "
 		"min_ms=%.2f max_ms=%.2f "
 		"hist_ms[<10,<20,<33,<50,<67,<100,<200,>=200]=%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f\n",
 		host, __DATE__, __TIME__, td_name, td_frames, secs, secs > 0 ? (td_frames - 1) / secs : 0.0, nd_recorded_total / 65536.0,
-		qp_total_tmap, qp_total_flat, qp_total_poly, td_frames > 1 ? td_min : 0.0, td_max,
+		qp_nv_wait_total / 1000.0, qp_total_tmap, qp_total_flat, qp_total_poly, td_frames > 1 ? td_min : 0.0, td_max,
 		td_hist[0], td_hist[1], td_hist[2], td_hist[3], td_hist[4], td_hist[5], td_hist[6], td_hist[7]);
 	fputs(line, stdout);
 	fflush(stdout);
