@@ -4,8 +4,8 @@ rem (Destination Saturn 1.4a, level 10) played through NEWDEMO as a timedemo: on
 rem rendered frame, raw numbers at the end.
 rem STAGE 2: mine walls as textured NV1 patches (lit per vertex by Parallax's lighting); robots,
 rem pickups and weapon fire still flat-shaded; no cockpit/HUD yet (bottom third black in cockpit view).
-rem Runs: 1 warm-up, then texture level rule: up (tunnel run), nearest, one coarser; then stage 1
-rem flat shading for comparison. Each line in timedemo.log says which (renderer=, and the run notes).
+rem Runs: 1 warm-up, then textured (levels rounded up), one level coarser, all face work with
+rem nothing sent to the card (CPU cost alone), then stage 1 flat shading for comparison. Each line in timedemo.log says which (renderer=, and the run notes).
 rem Needs the NV1 as the Win95 display, a 640x480x16 desktop, and DESCENT.HOG, DESCENT.PIG and
 rem DESCENT.DEM in this folder. Title screens show for a few seconds first. Esc aborts a run.
 rem Results: timedemo.log (one line per run), d1err*.log (notes per run).
@@ -20,13 +20,13 @@ echo run 2: textured, level rule up (-nvlevel 1.0)>> timedemo.log
 echo QuadPyro Descent NV1 (2 of 5): textured, levels rounded up ...
 start /w d1nv1.exe -nosound -nomusic -timedemo DESCENT.DEM -nvlevel 1.0
 copy d1err.log d1err2.log >nul
-echo run 3: textured, level rule nearest (-nvlevel 0.71)>> timedemo.log
-echo QuadPyro Descent NV1 (3 of 5): textured, levels rounded to nearest ...
-start /w d1nv1.exe -nosound -nomusic -timedemo DESCENT.DEM -nvlevel 0.71
-copy d1err.log d1err3.log >nul
-echo run 4: textured, one level coarser (-nvlevel 0.5)>> timedemo.log
-echo QuadPyro Descent NV1 (4 of 5): textured, one level coarser ...
+echo run 3: textured, one level coarser (-nvlevel 0.5)>> timedemo.log
+echo QuadPyro Descent NV1 (3 of 5): textured, one level coarser ...
 start /w d1nv1.exe -nosound -nomusic -timedemo DESCENT.DEM -nvlevel 0.5
+copy d1err.log d1err3.log >nul
+echo run 4: face work only, nothing sent to the card (-nvnosubmit; walls not drawn)>> timedemo.log
+echo QuadPyro Descent NV1 (4 of 5): face work only, walls not drawn ...
+start /w d1nv1.exe -nosound -nomusic -timedemo DESCENT.DEM -nvnosubmit
 copy d1err.log d1err4.log >nul
 echo run 5: flat shading, stage 1 (-nvflat)>> timedemo.log
 echo QuadPyro Descent NV1 (5 of 5): flat shading (stage 1) ...

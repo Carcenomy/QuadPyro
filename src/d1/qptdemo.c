@@ -16,7 +16,11 @@ extern long qp_total_tmap, qp_total_flat, qp_total_poly;	/* qptmap.c */
 extern double qp_nv_wait_total, qp_nv_texels;	/* qpnv.c: ms waiting on the card (vblank flips), texels streamed */
 extern long qp_nv_qp, qp_nv_bp, qp_nv_oor, qp_face_total, qp_face_built, qp_face_dropped, qp_face_trims;	/* qpnv.c, qpface.c */
 extern int qp_face_on;
-extern double qp_face_want;
+extern double qp_face_want, qp_face_cyc, qp_face_bbox, qp_nv_submit_cyc, qp_nv_fill;
+extern long qp_face_tiny;
+extern int qp_face_nosubmit;
+double nvd_rdtsc(void);
+static double td_cyc0, td_cyc1;
 
 void qp_nv_frame(void);
 int qp_timedemo_on;
@@ -48,6 +52,7 @@ long qp_timedemo_frametime(void)
 	if (!td_frames) {
 		QueryPerformanceFrequency(&td_freq);
 		td_start = n;
+		td_cyc0 = nvd_rdtsc();
 	} else {
 		double ms = (double)(n.QuadPart - td_last.QuadPart) * 1000.0 / (double)td_freq.QuadPart;
 		static const double edge[7] = { 10, 20, 33.4, 50, 66.7, 100, 200 };
@@ -58,26 +63,31 @@ long qp_timedemo_frametime(void)
 		if (ms > td_max) td_max = ms;
 	}
 	td_last = n;
+	td_cyc1 = nvd_rdtsc();
 	td_frames++;
 	return nd_recorded_time > 0 ? nd_recorded_time : 65536 / 30;
 }
 
 void qp_timedemo_end(void)
 {
-	char line[1024], host[64];
+	char line[1536], host[64];
+	double mhz;
 	DWORD hl = sizeof(host);
 	double secs;
 	FILE *f;
 	if (!qp_timedemo_on) return;
 	secs = td_frames > 1 ? (double)(td_last.QuadPart - td_start.QuadPart) / (double)td_freq.QuadPart : 0;
 	if (!GetComputerNameA(host, &hl)) strcpy(host, "UNKNOWN");
+	mhz = secs > 0 ? (td_cyc1 - td_cyc0) / secs / 1e6 : 0;	/* RDTSC against QPC over the run */
 	sprintf(line, "timedemo host=%s build=%s_%s %s frames=%ld seconds=%.3f fps=%.2f recorded_seconds=%.3f wait_seconds=%.3f tmap=%ld flat=%ld upoly=%ld "
-		"renderer=%s faces=%ld face_builds=%ld qtex=%ld btex=%ld texels=%.0f texels_wanted=%.0f refused=%ld dropped=%ld trims=%ld "
+		"renderer=%s faces=%ld face_builds=%ld qtex=%ld btex=%ld texels=%.0f texels_wanted=%.0f refused=%ld dropped=%ld trims=%ld tiny=%ld nosubmit=%d "
+		"cpu_mhz=%.1f face_seconds=%.3f submit_seconds=%.3f fill_px=%.0f bbox_px=%.0f "
 		"min_ms=%.2f max_ms=%.2f "
 		"hist_ms[<10,<20,<33,<50,<67,<100,<200,>=200]=%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f\n",
 		host, __DATE__, __TIME__, td_name, td_frames, secs, secs > 0 ? (td_frames - 1) / secs : 0.0, nd_recorded_total / 65536.0,
 		qp_nv_wait_total / 1000.0, qp_total_tmap, qp_total_flat, qp_total_poly,
-		qp_face_on ? "patches" : "flat", qp_face_total, qp_face_built, qp_nv_qp, qp_nv_bp, qp_nv_texels, qp_face_want, qp_nv_oor, qp_face_dropped, qp_face_trims, td_frames > 1 ? td_min : 0.0, td_max,
+		qp_face_on ? "patches" : "flat", qp_face_total, qp_face_built, qp_nv_qp, qp_nv_bp, qp_nv_texels, qp_face_want, qp_nv_oor, qp_face_dropped, qp_face_trims, qp_face_tiny, qp_face_nosubmit,
+		mhz, mhz > 0 ? qp_face_cyc / (mhz * 1e6) : 0.0, mhz > 0 ? qp_nv_submit_cyc / (mhz * 1e6) : 0.0, qp_nv_fill, qp_face_bbox, td_frames > 1 ? td_min : 0.0, td_max,
 		td_hist[0], td_hist[1], td_hist[2], td_hist[3], td_hist[4], td_hist[5], td_hist[6], td_hist[7]);
 	fputs(line, stdout);
 	fflush(stdout);

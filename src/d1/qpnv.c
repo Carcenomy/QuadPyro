@@ -29,7 +29,7 @@ void *qp_alloc(size_t n) { void *p = calloc(1, n ? n : 1); if (!p) qp_fatal("qpn
 
 static int nv_up, nv_dump = -1;
 int nv_frame;	/* qpface.c logs it */
-extern int qp_face_on;	/* qpface.c */
+extern int qp_face_on, qp_face_nosubmit;	/* qpface.c */
 void qp_face_canvas_clip(void);
 void qp_face_set_level_slack(double f);
 
@@ -69,13 +69,14 @@ static void nv_open(void)
 	atexit(nv_close);
 	if ((t = FindArg("-nvdump")) != 0 && Args[t + 1]) nv_dump = atoi(Args[t + 1]);
 	if (FindArg("-nvflat")) qp_face_on = 0;
+	if (FindArg("-nvnosubmit")) qp_face_nosubmit = 1;
 	if ((t = FindArg("-nvlevel")) != 0 && Args[t + 1]) qp_face_set_level_slack(atof(Args[t + 1]));	/* faces through Parallax's clipper as flat fans (stage 1) */
 	nvd_begin_frame();
 }
 
 extern int qp_face_on;
 void qp_face_newframe(void);
-double qp_nv_texels;	/* whole run: texels streamed */
+double qp_nv_texels, qp_nv_submit_cyc, qp_nv_fill;	/* whole run: texels; CPU cycles inside draw calls; clipped bounding fill (px) */	/* whole run: texels streamed */
 long qp_nv_qp, qp_nv_bp, qp_nv_oor;	/* whole run: QTex / BTex patches, patches refused (out of range) */
 double qp_nv_wait_total;	/* ms spent waiting on the card, whole run (qptdemo.c reports it) */
 
@@ -98,7 +99,7 @@ void qp_nv_frame(void)
 	}
 	nv_frame++;
 	qp_nv_wait_total += nvd_wait_ms();
-	qp_nv_qp += Nvd.qpatches; qp_nv_bp += Nvd.bpatches; qp_nv_texels += Nvd.texels; qp_nv_oor += Nvd.oor;
+	qp_nv_qp += Nvd.qpatches; qp_nv_bp += Nvd.bpatches; qp_nv_texels += Nvd.texels; qp_nv_oor += Nvd.oor; qp_nv_submit_cyc += Nvd.submit_cyc; qp_nv_fill += Nvd.fillpx;
 	qp_face_newframe();	/* this frame's waits on the card (previous flip's vblank, queue) */
 	nvd_begin_frame();	/* resets the device's per-frame wait */
 }

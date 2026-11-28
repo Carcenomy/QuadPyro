@@ -33,7 +33,9 @@ extern int nv_frame;	/* qpnv.c */
 extern int Window_clip_left, Window_clip_top, Window_clip_right, Window_clip_bot;	/* RENDER.C */
 
 int qp_face_on = 1;	/* -nvflat: 0 (faces go through Parallax's clipper to the flat fans) */
-double qp_face_want;
+double qp_face_want, qp_face_cyc, qp_face_bbox;	/* texels asked for; CPU cycles in qp_face (incl. draw calls); unclipped patch bounding area */
+long qp_face_tiny;	/* pieces resampled (under 4 texels on an axis) */
+int qp_face_nosubmit;	/* -nvnosubmit: all face work, nothing sent (CPU cost alone) */
 long qp_face_total, qp_face_built, qp_face_dropped, qp_face_trims;	/* whole run */
 
 /* ---- palette: gr_fade_table rows in RGB555, padded one row each side ---- */
@@ -309,6 +311,7 @@ static void tiny_ref(double s0, double s1, double t0, double t1, nvtexref *r)
 	r->p = tiny; r->pitch = TW; r->w = TW; r->h = TH; r->copy = 1;
 }
 
+static void submit(const nvtexref *ref, const float (*p)[2], int n, int alpha);
 static void emit(const v3 *g, double s0, double s1, double t0, double t1, int depth)
 {
 	int k, c, r, and_code = 0x1f, any_near = 0, ns, nt, split_s = 0, split_t = 0, projected = 0;
@@ -405,7 +408,7 @@ static void emit(const v3 *g, double s0, double s1, double t0, double t1, int de
 			double ws = ls * DENSITY, wt2 = lt * DENSITY;
 			qp_face_want += (ws < ns ? ws : ns) * (wt2 < nt ? wt2 : nt);
 		}
-		if (fs < 3.5 || ft < 3.5) tiny_ref(s0, s1, t0, t1, &ref);
+		if (fs < 3.5 || ft < 3.5) { tiny_ref(s0, s1, t0, t1, &ref); qp_face_tiny++; }
 		else lit_ref(s0, s1, t0, t1, pick_level(ns, ls * DENSITY), pick_level(nt, lt * DENSITY), &ref);
 		flat = near_bilinear(p[3], p[0], p[6], FLAT_PX) && near_bilinear(p[5], p[2], p[8], FLAT_PX) &&
 			near_bilinear(p[1], p[0], p[2], FLAT_PX) && near_bilinear(p[7], p[6], p[8], FLAT_PX);
@@ -420,12 +423,26 @@ static void emit(const v3 *g, double s0, double s1, double t0, double t1, int de
 			q[2][0] = p[6][0]; q[2][1] = p[6][1];	/* TR */
 			q[3][0] = p[8][0]; q[3][1] = p[8][1];	/* BR */
 			grow_points(q, 4, GROW);
-			nvd_patch(&ref, (const float (*)[2])q, 4, F->alpha);
+			submit(&ref, (const float (*)[2])q, 4, F->alpha);
 		} else {
 			grow_points(p, 9, GROW);
-			nvd_patch(&ref, (const float (*)[2])p, 9, F->alpha);
+			submit(&ref, (const float (*)[2])p, 9, F->alpha);
 		}
 	}
+}
+
+static void submit(const nvtexref *ref, const float (*p)[2], int n, int alpha)
+{
+	float x0 = p[0][0], x1 = p[0][0], y0 = p[0][1], y1 = p[0][1];
+	int k;
+	for (k = 1; k < n; k++) {
+		if (p[k][0] < x0) x0 = p[k][0];
+		if (p[k][0] > x1) x1 = p[k][0];
+		if (p[k][1] < y0) y0 = p[k][1];
+		if (p[k][1] > y1) y1 = p[k][1];
+	}
+	qp_face_bbox += (double)(x1 - x0) * (y1 - y0);
+	if (!qp_face_nosubmit) nvd_patch(ref, p, n, alpha);
 }
 
 /* slot: 0 = the side as one quad, 1 / 2 = its first / second triangle */
@@ -435,6 +452,7 @@ int qp_face(int seg, int side, int slot, int nv, g3s_point **pl, const g3s_uvl *
 	const fimg *f;
 	v3 c[4], g[9];
 	int k;
+	double t0 = nvd_rdtsc();
 	if (!qp_face_on || (nv != 3 && nv != 4) || seg < 0 || seg >= MAX_SEG) return 0;
 	if (!Faces) Faces = (fimg *)qp_alloc(MAX_SEG * 18 * sizeof(fimg));
 	palette_check();
@@ -461,5 +479,6 @@ int qp_face(int seg, int side, int slot, int nv, g3s_point **pl, const g3s_uvl *
 	F = f;
 	emit(g, 0, 1, 0, 1, 0);
 	qp_face_total++;
+	qp_face_cyc += nvd_rdtsc() - t0;
 	return 1;
 }
