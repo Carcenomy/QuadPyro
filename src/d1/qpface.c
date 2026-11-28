@@ -200,6 +200,9 @@ void qp_canvas_origin(int *ox, int *oy)
    (inclusive), or the whole canvas when l > r */
 static double wl, wt, wr, wb;	/* window in canvas px, edges (exclusive right / bottom) */
 static int clear_left, cleared_frame = -1, clear_req, clr[4];
+static int saw3d[4];
+extern int qp_over_on;
+int qp_over_hole(int *x0, int *y0, int *x1, int *y1);	/* qpover.c */
 static void view_setup(int l, int t, int r, int bt)
 {
 	grs_bitmap *b = &grd_curcanv->cv_bitmap;
@@ -217,6 +220,8 @@ static void view_setup(int l, int t, int r, int bt)
 	}
 	scx = nvd_width() / sw; scy = nvd_height() / sh;
 	offx = ox; offy = oy;
+	saw3d[0] = ox; saw3d[1] = oy; saw3d[2] = b->bm_w; saw3d[3] = b->bm_h;
+	if (qp_over_on) clear_left = 0;	/* the 2D layer uploads what is outside the 3D window */
 	if (clear_left > 0 && cleared_frame != nv_frame) {	/* until the 2D overlay: black outside the new 3D window (at the flush) */
 		clr[0] = rnd(ox * scx); clr[1] = rnd(oy * scy); clr[2] = rnd((ox + b->bm_w) * scx); clr[3] = rnd((oy + b->bm_h) * scy);
 		cleared_frame = nv_frame; clear_left--; clear_req = 1;
@@ -227,13 +232,25 @@ static void view_setup(int l, int t, int r, int bt)
 	if (r > b->bm_w - 1) r = b->bm_w - 1;
 	if (bt > b->bm_h - 1) bt = b->bm_h - 1;
 	wl = l; wt = t; wr = r + 1; wb = bt + 1;
+	{	/* the 2D layer's hole (cockpit): nothing of the 3D shows beyond it */
+		int h0, h1, h2, h3;
+		if (qp_over_hole(&h0, &h1, &h2, &h3)) {
+			if (wl < h0 - ox) wl = h0 - ox;
+			if (wt < h1 - oy) wt = h1 - oy;
+			if (wr > h2 - ox) wr = h2 - ox;
+			if (wb > h3 - oy) wb = h3 - oy;
+			if (wr < wl) wr = wl;
+			if (wb < wt) wb = wt;
+		}
+	}
 	cx0 = rnd((ox + wl) * scx); cy0 = rnd((oy + wt) * scy); cx1 = rnd((ox + wr) * scx); cy1 = rnd((oy + wb) * scy);
 	if (cx0 < 0) cx0 = 0;
 	if (cy0 < 0) cy0 = 0;
 	if (cx1 > nvd_width()) cx1 = nvd_width();
 	if (cy1 > nvd_height()) cy1 = nvd_height();
 }
-void qp_face_newframe(void) { clip_set = 0; }
+void qp_face_newframe(void) { clip_set = 0; saw3d[2] = 0; }
+
 
 /* ======== the recorded frame ========
    Faces and Parallax-clipped polygons (objects, through qpnv.c) are recorded in Parallax's order.
@@ -268,6 +285,16 @@ int qp_face_occ;	/* -nvocc: record the frame and drop pieces covered by faces dr
 long qp_face_hidden, qp_face_hidden_faces;	/* whole run: pieces / whole faces not sent (covered) */
 double qp_face_clipped_px;	/* whole run: bounding area removed by clipping pieces to what shows */
 void qp_face_flush(void);
+
+/* the 2D layer (qpover.c); saw3d: this frame's 3D canvas on the 320x200 screen (x, y, w, h; w 0: none) */
+void qp_face_saw_3d(int *x, int *y, int *w, int *h) { *x = saw3d[0]; *y = saw3d[1]; *w = saw3d[2]; *h = saw3d[3]; }
+void qp_face_clip_canvas(void)	/* sprites: draw in the whole current canvas, in order */
+{
+	if (qp_face_occ) qp_face_flush();
+	view_setup(1, 1, 0, 0);
+	set_clip(cx0, cy0, cx1, cy1);
+}
+void qp_face_clip_none(void) { set_clip(0, 0, nvd_width(), nvd_height()); }
 
 /* qpnv.c draws Parallax-clipped polygons (objects) in the whole canvas */
 void qp_face_canvas_clip(void)

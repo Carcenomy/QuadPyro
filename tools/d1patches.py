@@ -48,6 +48,10 @@ RLE_DECODE_C = '''int gr_rle_decode_asm( ubyte * src, ubyte * dest )
 }'''
 
 REGEX = [
+    # ---- 2D layer (src/d1/qpover.c): the 3D canvas starts as transparent (255) each frame, so the
+    # finished 320x200 screen tells the overlay which pixels are cockpit / HUD and which are 3D
+    ('MAIN/GAME.C', r'(\tif \( Game_double_buffer \)\s*\n\t\tgr_set_current_canvas\(&VR_render_sub_buffer\[0\]\);\n\telse\t\{\n\t\tgr_set_current_canvas\(&Screen_3d_window\);\n\t\}\n\n)(\trender_frame\(0\);)',
+     r'\1\tqp_render_canvas_key();	/* qp */\n\2', 1),
     # ---- timedemo (src/d1/qptdemo.c): -timedemo FILE plays FILE from start-up, one recorded frame per
     # rendered frame (playback style pinned to NORMAL: no interpolating or skipping), FrameTime =
     # the recorded frame time, and reports raw frame counts and times at the end of the demo.

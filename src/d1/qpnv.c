@@ -37,10 +37,13 @@ extern int qp_face_occ;
 void qp_face_set_waste(double px);
 void qp_face_set_density(double d);
 static void shot_parse(const char *s);
+void qp_overlay(void);	/* qpover.c */
+extern int qp_over_on;
 void qp_face_set_level_slack(double f);
 void qp_face_set_depth_ratio(double r);
 
 static HWND nv_wnd;
+int qp_nv_is_up(void) { return nv_up; }
 static void nv_close(void) { if (nv_up) nvd_shutdown(); nv_up = 0; }
 /* qpplat.c's crash handler: the NV1 must be closed on every exit path */
 void qp_nv_crash_close(void) { nv_close(); }
@@ -75,6 +78,7 @@ static void nv_open(void)
 	nv_up = 1;
 	atexit(nv_close);
 	if ((t = FindArg("-nvdump")) != 0 && Args[t + 1]) nv_dump = atoi(Args[t + 1]);
+	if (FindArg("-nv2doff")) qp_over_on = 0;
 	if ((t = FindArg("-nvshot")) != 0 && Args[t + 1]) shot_parse(Args[t + 1]);
 	if (FindArg("-nvflat")) qp_face_on = 0;	/* faces through Parallax's clipper as flat fans (stage 1) */
 	if (FindArg("-nvnosubmit")) qp_face_nosubmit = 1;
@@ -166,6 +170,7 @@ void qp_nv_frame(void)
 		}
 	}
 	qp_face_flush();	/* the recorded frame: occlusion, then everything in Parallax's order */
+	qp_overlay();	/* cockpit, gauges, HUD over the 3D (qpover.c) */
 	nvd_flip();
 	if (nv_frame == nv_dump) {
 		nvd_write_bmp("nvframe.bmp");

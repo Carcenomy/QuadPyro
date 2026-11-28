@@ -44,7 +44,7 @@ OUTWARD = {
     'gr_upoly_tmap_': ('gr_upoly_tmap', 2),
     'gr_line_': ('gr_line', 4),
     'draw_tmap_': ('draw_tmap', 3),
-    'scale_bitmap_': ('scale_bitmap', 2),
+    'scale_bitmap_': ('qp_sprite', 2),	# sprites on the NV1 (src/d1/qpover.c); scale_bitmap when the NV1 is off
     'gr_disk_': ('gr_disk', 3),
     'gr_clear_canvas_': ('gr_clear_canvas', 1),
     'gr_find_closest_color_15bpp_': ('gr_find_closest_color_15bpp', 1),
