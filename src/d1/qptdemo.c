@@ -20,7 +20,7 @@ extern double qp_face_want, qp_face_cyc, qp_face_bbox, qp_nv_submit_cyc, qp_nv_f
 extern long qp_face_tiny, qp_face_hidden, qp_face_hidden_faces, qp_face_boxsplits;
 extern long qp_spr_total, qp_spr_refused, qp_ov_patches;
 extern double qp_spr_texels, qp_ov_texels;
-extern int qp_over_on;
+extern int qp_over_on, qp_over_nosend, qp_over_opaque, qp_spr_off;
 extern double qp_face_clipped_px, nvd_sim_px;
 extern int qp_face_occ;
 extern int qp_face_nosubmit;
@@ -97,13 +97,13 @@ void qp_timedemo_end(void)
 	if (!GetComputerNameA(host, &hl)) strcpy(host, "UNKNOWN");
 	mhz = secs > 0 ? (td_cyc1 - td_cyc0) / secs / 1e6 : 0;	/* RDTSC against QPC over the run */
 	sprintf(line, "timedemo host=%s build=%s_%s %s frames=%ld seconds=%.3f fps=%.2f recorded_seconds=%.3f wait_seconds=%.3f tmap=%ld flat=%ld upoly=%ld "
-		"renderer=%s faces=%ld face_builds=%ld qtex=%ld btex=%ld texels=%.0f texels_wanted=%.0f refused=%ld dropped=%ld trims=%ld tiny=%ld bitmap_copies=%ld emits=%ld splits=%ld nosubmit=%d occlusion=%d hidden_pieces=%ld hidden_faces=%ld clipped_px=%.0f box_splits=%ld sprites=%ld sprite_texels=%.0f sprites_refused=%ld overlay=%d overlay_patches=%ld overlay_texels=%.0f sim_px=%.0f page_ins=%ld cache_flushes=%d "
+		"renderer=%s faces=%ld face_builds=%ld qtex=%ld btex=%ld texels=%.0f texels_wanted=%.0f refused=%ld dropped=%ld trims=%ld tiny=%ld bitmap_copies=%ld emits=%ld splits=%ld nosubmit=%d occlusion=%d hidden_pieces=%ld hidden_faces=%ld clipped_px=%.0f box_splits=%ld sprites_off=%d sprites=%ld sprite_texels=%.0f sprites_refused=%ld overlay=%d overlay_nosend=%d overlay_opaque=%d overlay_patches=%ld overlay_texels=%.0f sim_px=%.0f page_ins=%ld cache_flushes=%d "
 		"cpu_mhz=%.1f face_seconds=%.3f submit_seconds=%.3f fill_px=%.0f bbox_px=%.0f "
 		"min_ms=%.2f max_ms=%.2f "
 		"hist_ms[<10,<20,<33,<50,<67,<100,<200,>=200]=%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f\n",
 		host, __DATE__, __TIME__, td_name, td_frames, secs, secs > 0 ? (td_frames - 1) / secs : 0.0, nd_recorded_total / 65536.0,
 		qp_nv_wait_total / 1000.0, qp_total_tmap, qp_total_flat, qp_total_poly,
-		qp_face_on ? "patches" : "flat", qp_face_total, qp_face_built, qp_nv_qp, qp_nv_bp, qp_nv_texels, qp_face_want, qp_nv_oor, qp_face_dropped, qp_face_trims, qp_face_tiny, qp_face_copied, qp_face_emits, qp_face_splits, qp_face_nosubmit, qp_face_occ, qp_face_hidden, qp_face_hidden_faces, qp_face_clipped_px, qp_face_boxsplits, qp_spr_total, qp_spr_texels, qp_spr_refused, qp_over_on, qp_ov_patches, qp_ov_texels, nvd_sim_px, td_page_ins, piggy_page_flushed,
+		qp_face_on ? "patches" : "flat", qp_face_total, qp_face_built, qp_nv_qp, qp_nv_bp, qp_nv_texels, qp_face_want, qp_nv_oor, qp_face_dropped, qp_face_trims, qp_face_tiny, qp_face_copied, qp_face_emits, qp_face_splits, qp_face_nosubmit, qp_face_occ, qp_face_hidden, qp_face_hidden_faces, qp_face_clipped_px, qp_face_boxsplits, qp_spr_off, qp_spr_total, qp_spr_texels, qp_spr_refused, qp_over_on, qp_over_nosend, qp_over_opaque, qp_ov_patches, qp_ov_texels, nvd_sim_px, td_page_ins, piggy_page_flushed,
 		mhz, mhz > 0 ? qp_face_cyc / (mhz * 1e6) : 0.0, mhz > 0 ? qp_nv_submit_cyc / (mhz * 1e6) : 0.0, qp_nv_fill, qp_face_bbox, td_frames > 1 ? td_min : 0.0, td_max,
 		td_hist[0], td_hist[1], td_hist[2], td_hist[3], td_hist[4], td_hist[5], td_hist[6], td_hist[7]);
 	fputs(line, stdout);

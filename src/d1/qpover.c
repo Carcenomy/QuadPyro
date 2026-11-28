@@ -44,7 +44,10 @@ int qp_nv_is_up(void);	/* qpnv.c */
 void scale_bitmap(grs_bitmap *bp, grs_point *vertbuf);	/* 2D/SCALE.C */
 long qp_spr_total, qp_spr_refused, qp_ov_patches;	/* whole run */
 double qp_spr_texels, qp_ov_texels;
-int qp_over_on = 1;	/* -nv2doff: no 2D layer (the 3D window and black, as before) */
+int qp_over_nosend;	/* -nv2dnosend: all 2D-layer work, no patches sent (its CPU cost alone) */
+int qp_over_opaque;	/* -nv2dopaque: tiles over the 3D sent as plain patches (wrong picture; timing the cutout class) */
+int qp_over_on = 1;
+int qp_spr_off;	/* -nvnosprite: sprites not drawn (timing) */	/* -nv2doff: no 2D layer (the 3D window and black, as before) */
 
 static u16 Raw555[256];
 static ubyte pal_seen[768];
@@ -131,7 +134,7 @@ void qp_sprite(grs_bitmap *bm, grs_point *v)
 	double sx, sy, x0, y0, x1, y1;
 	int ox, oy, i;
 	if (!qp_nv_is_up()) { scale_bitmap(bm, v); return; }	/* software (NV1 not opened yet) */
-	if (v[2].x <= v[0].x || v[2].y <= v[0].y) return;
+	if (qp_spr_off || v[2].x <= v[0].x || v[2].y <= v[0].y) return;
 	palette_check();
 	if ((s = sprite_get(bm)) == NULL) { qp_spr_refused++; return; }
 	qp_canvas_origin(&ox, &oy);
@@ -196,7 +199,7 @@ static void draw_run(const ubyte *scr, int tx, int ty, int n, int cut)
 	p[1][0] = p[0][0]; p[1][1] = (float)((ty + 1) * TH * sy);
 	p[2][0] = (float)((tx + n) * TW * sx); p[2][1] = p[0][1];
 	p[3][0] = p[2][0]; p[3][1] = p[1][1];
-	nvd_patch(&r, (const float (*)[2])p, 4, cut);
+	if (!qp_over_nosend) nvd_patch(&r, (const float (*)[2])p, 4, qp_over_opaque ? 0 : cut);
 	qp_ov_patches++; qp_ov_texels += (double)W * TH;
 }
 

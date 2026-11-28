@@ -38,7 +38,7 @@ void qp_face_set_waste(double px);
 void qp_face_set_density(double d);
 static void shot_parse(const char *s);
 void qp_overlay(void);	/* qpover.c */
-extern int qp_over_on;
+extern int qp_over_on, qp_over_nosend, qp_over_opaque, qp_spr_off;
 void qp_face_set_level_slack(double f);
 void qp_face_set_depth_ratio(double r);
 
@@ -79,6 +79,9 @@ static void nv_open(void)
 	atexit(nv_close);
 	if ((t = FindArg("-nvdump")) != 0 && Args[t + 1]) nv_dump = atoi(Args[t + 1]);
 	if (FindArg("-nv2doff")) qp_over_on = 0;
+	if (FindArg("-nv2dnosend")) qp_over_nosend = 1;
+	if (FindArg("-nv2dopaque")) qp_over_opaque = 1;
+	if (FindArg("-nvnosprite")) qp_spr_off = 1;
 	if ((t = FindArg("-nvshot")) != 0 && Args[t + 1]) shot_parse(Args[t + 1]);
 	if (FindArg("-nvflat")) qp_face_on = 0;	/* faces through Parallax's clipper as flat fans (stage 1) */
 	if (FindArg("-nvnosubmit")) qp_face_nosubmit = 1;
