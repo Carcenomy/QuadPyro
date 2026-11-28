@@ -67,7 +67,6 @@ char *qp_timedemo_name(void)
 long qp_timedemo_frametime(void)
 {
 	LARGE_INTEGER n;
-	qp_nv_frame();	/* frame boundary for the NV1 device */
 	QueryPerformanceCounter(&n);
 	if (!td_frames) {
 		QueryPerformanceFrequency(&td_freq);

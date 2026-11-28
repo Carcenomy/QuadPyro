@@ -87,6 +87,9 @@ extern int qp_timedemo_on;
 char *qp_timedemo_name(void);
 void qp_timedemo_end(void);
 void qp_render_canvas_key(void);
+void qp_nv_frame(void);	/* qpnv.c */
+struct _grs_canvas;
+void qp_model_picture(struct _grs_canvas *temp, struct _grs_canvas *dest);	/* qpover.c */
 void qp_page_in(int bitmap);	/* qptdemo.c: a bitmap read from DESCENT.PIG */
 struct g3s_point; struct g3s_uvl; struct _grs_bitmap;
 int qp_face(int seg, int side, int slot, int nv, struct g3s_point **pl, const struct g3s_uvl *uvl_static, const struct g3s_uvl *uvl_lit,

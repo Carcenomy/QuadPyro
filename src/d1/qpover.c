@@ -257,3 +257,25 @@ void qp_overlay(void)
 	conv_ok = 1;
 	qp_ov_cyc += nvd_rdtsc() - t0;
 }
+
+/* everything again to both buffers (Windows painted over the window, ...) */
+void qp_over_invalidate(void) { memset(held, 0xff, sizeof(held)); }
+
+/* POLYOBJ.C draw_model_picture (briefing robots): its temporary canvas is copied to `dest` once drawn.
+   Place it there (an off-screen canvas lands at its bm_x, bm_y), key it as 3D (255) so the copy
+   leaves the window to the 3D, and clear that area of the NV1 frame to black, as the original
+   cleared the canvas. */
+void qp_canvas_origin_of(grs_canvas *cv, int *ox, int *oy);	/* qpface.c */
+void qp_model_picture(grs_canvas *temp, grs_canvas *dest)
+{
+	int ox, oy, y;
+	grs_bitmap *b = &temp->cv_bitmap;
+	double sx, sy;
+	qp_canvas_origin_of(dest, &ox, &oy);
+	b->bm_x = (short)ox; b->bm_y = (short)oy;
+	if (!qp_nv_is_up() || !qp_over_on) return;
+	for (y = 0; y < b->bm_h; y++) memset(b->bm_data + y * b->bm_rowsize, 255, b->bm_w);
+	sx = nvd_width() / 320.0; sy = nvd_height() / 200.0;
+	qp_face_clip_none();
+	nvd_rect((int)(ox * sx), (int)(oy * sy), (int)((ox + b->bm_w) * sx + 0.5), (int)((oy + b->bm_h) * sy + 0.5), 0);
+}

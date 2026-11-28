@@ -49,6 +49,7 @@ static void nv_close(void) { if (nv_up) nvd_shutdown(); nv_up = 0; }
 /* qpplat.c's crash handler: the NV1 must be closed on every exit path */
 void qp_nv_crash_close(void) { nv_close(); }
 
+void qp_over_invalidate(void);	/* qpover.c */
 void key_handler_qp(unsigned char qp_sc);	/* BIOS/KEY.C: Parallax's int 9 handler, fed one byte at a time */
 extern int qp_timedemo_on;	/* qptdemo.c */
 static LRESULT CALLBACK nv_wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
@@ -71,6 +72,9 @@ static LRESULT CALLBACK nv_wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
 		if ((w & 0xfff0) == SC_KEYMENU || (w & 0xfff0) == SC_SCREENSAVE || (w & 0xfff0) == SC_MONITORPOWER) return 0;
 		break;
 	case WM_CLOSE: return 0;	/* the game quits through its own menu */
+	case WM_ERASEBKGND: return 1;	/* never paint over the NV1's buffers */
+	case WM_PAINT: { PAINTSTRUCT ps; BeginPaint(h, &ps); EndPaint(h, &ps); qp_over_invalidate(); return 0; }
+	case WM_ACTIVATEAPP: qp_over_invalidate(); break;
 	}
 	return DefWindowProcA(h, m, w, l);
 }
@@ -82,7 +86,7 @@ HWND qp_main_window(void)
 	if (nv_wnd) return nv_wnd;
 	memset(&wc, 0, sizeof(wc));
 	wc.lpfnWndProc = nv_wndproc; wc.hInstance = GetModuleHandle(NULL); wc.lpszClassName = "QuadPyroD1";
-	wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
+	wc.hbrBackground = NULL;
 	RegisterClassA(&wc);
 #ifdef QP_NV1
 	nv_wnd = CreateWindowA("QuadPyroD1", "QuadPyro Descent", WS_POPUP | WS_VISIBLE, 0, 0, 640, 480, NULL, NULL, wc.hInstance, NULL);

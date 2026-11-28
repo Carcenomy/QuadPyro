@@ -189,14 +189,15 @@ static void set_clip(int x0, int y0, int x1, int y1)
    by its address; an off-screen render buffer (cockpit, letterbox / death view) by its sub-canvas
    position, which is where GAME.C copies it (gr_bm_ubitblt to bm_x, bm_y; the cockpit's
    gr_ibitblt copies the whole buffer at 0,0, where its sub-canvas sits) */
-void qp_canvas_origin(int *ox, int *oy)
+void qp_canvas_origin_of(grs_canvas *cv, int *ox, int *oy)
 {
 	unsigned char *base = qp_screen_base();
-	grs_bitmap *b = &grd_curcanv->cv_bitmap;
+	grs_bitmap *b = &cv->cv_bitmap;
 	int off = (int)(b->bm_data - base);
 	if (base && off >= 0 && off < qp_screen_w * qp_screen_h && b->bm_rowsize == qp_screen_w) { *ox = off % qp_screen_w; *oy = off / qp_screen_w; }
 	else { *ox = b->bm_x; *oy = b->bm_y; }
 }
+void qp_canvas_origin(int *ox, int *oy) { qp_canvas_origin_of(grd_curcanv, ox, oy); }
 
 /* canvas -> 640x480 mapping for the current canvas; clip to the canvas rectangle in canvas px
    (inclusive), or the whole canvas when l > r */
@@ -808,11 +809,13 @@ static fface ObjF;
 
 static void obj_piece(const g3s_point *a, const g3s_point *b, const g3s_point *c, const g3s_point *d)
 {
+	/* the walls' path (emit): split where depth varies (perspective; the exit scene's terrain cells
+	   run to the horizon), levels by screen size, the window trimmed. View-space corners: Parallax's
+	   clipper interpolates x, y, z for the points it adds. */
 	const g3s_point *q[4];
-	float p[4][2], s[4][2];
+	v3 cv[4];
 	double su, sv, lu, lv;
-	int k, li, lj;
-	nvtexref r;
+	int k;
 	q[0] = a; q[1] = b; q[2] = c; q[3] = d;	/* TL, TR, BR, BL */
 	for (k = 0; k < 4; k++) {
 		fix l = q[k]->p3_l;
@@ -820,28 +823,18 @@ static void obj_piece(const g3s_point *a, const g3s_point *b, const g3s_point *c
 		if (l > 0xffff) l = 0xffff;
 		K[k] = l * 32.0;
 		ObjF.u[k] = q[k]->p3_u; ObjF.v[k] = q[k]->p3_v;
-		s[k][0] = (float)((q[k]->p3_sx / 65536.0 + offx) * scx);
-		s[k][1] = (float)((q[k]->p3_sy / 65536.0 + offy) * scy);
+		cv[k].x = q[k]->x / 65536.0; cv[k].y = q[k]->y / 65536.0; cv[k].z = q[k]->z / 65536.0;
 	}
-	/* texels along s (TL-TR, BL-BR) and t (TL-BL, TR-BR): the source's, then a level by screen size */
 	su = uvd(ObjF.u[0], ObjF.v[0], ObjF.u[1], ObjF.v[1], ObjF.t->tw, ObjF.t->th); lu = uvd(ObjF.u[3], ObjF.v[3], ObjF.u[2], ObjF.v[2], ObjF.t->tw, ObjF.t->th);
 	sv = uvd(ObjF.u[0], ObjF.v[0], ObjF.u[3], ObjF.v[3], ObjF.t->tw, ObjF.t->th); lv = uvd(ObjF.u[1], ObjF.v[1], ObjF.u[2], ObjF.v[2], ObjF.t->tw, ObjF.t->th);
 	ObjF.W = pow2_at_least(su > lu ? su : lu, 4, 256);
 	ObjF.H = pow2_at_least(sv > lv ? sv : lv, 4, 256);
-	{
-		double ws = len2d(s[0], s[1]), wt = len2d(s[0], s[3]), w2 = len2d(s[3], s[2]), t2 = len2d(s[1], s[2]);
-		li = pick_level(ObjF.W, (ws > w2 ? ws : w2) * DENSITY);
-		lj = pick_level(ObjF.H, (wt > t2 ? wt : t2) * DENSITY);
-	}
 	F = &ObjF;
-	lit_ref(0, 1, 0, 1, li, lj, &r);
-	p[0][0] = s[0][0]; p[0][1] = s[0][1];	/* device order: TL, BL, TR, BR */
-	p[1][0] = s[3][0]; p[1][1] = s[3][1];
-	p[2][0] = s[1][0]; p[2][1] = s[1][1];
-	p[3][0] = s[2][0]; p[3][1] = s[2][1];
-	grow_points(p, 4, GROW);
-	submit(&r, (const float (*)[2])p, 4, ObjF.t->alpha);
-	qp_obj_patches++; qp_obj_texels += (double)r.w * r.h;
+	{
+		long e0 = qp_face_emits;
+		emit(cv, 0, 1, 0, 1, 0);
+		qp_obj_patches += qp_face_emits - e0;	/* pieces considered (splits included) */
+	}
 }
 
 /* qpnv.c's draw_tmap for objects: 1 = drawn here, 0 = not (the caller draws the flat fan) */

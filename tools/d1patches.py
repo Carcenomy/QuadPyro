@@ -14,6 +14,10 @@ Force-included into every file: src/d1/qpcompat.h (DOS keywords, REGS/int386 tha
 """
 
 PATCHES = [
+    # ---- briefing robots: draw_model_picture renders into a temporary canvas and copies it into the
+    # briefing window afterwards; the NV1 draws as it goes, so the canvas is placed there first ----
+    ('MAIN/POLYOBJ.C', '\tgr_set_current_canvas(temp_canv);\n\tgr_clear_canvas( BM_XRGB(0,0,0) );\n',
+     '\tgr_set_current_canvas(temp_canv);\n\tgr_clear_canvas( BM_XRGB(0,0,0) );\n\tqp_model_picture(temp_canv, save_canv);	/* qp */\n', 1),
     # ---- sound: HMI's WORD is unsigned (DIGI.C tests handles against 0xffff and _MAX_VOICES) ----
     ('LIB/NO_SOS.H', 'typedef short WORD;', 'typedef unsigned short WORD;	/* qp: HMI\'s WORD */', 1),
     ('MAIN/DIGI.C', '#include "no_sos.h" //Added by KRB', '#include "no_sos.h" //Added by KRB\n#include "qpsos.h"	/* qp: the SOS calls DIGI.C makes */', 1),
@@ -94,7 +98,7 @@ REGEX = [
     ('MAIN/NEWDEMO.C', r'if \(\(playback_style == NORMAL_PLAYBACK\) && \(NewdemoFrameCount > 10\)\)',
      'if (!qp_timedemo_on && (playback_style == NORMAL_PLAYBACK) && (NewdemoFrameCount > 10))	/* qp */', 2),
     ('MAIN/NEWDEMO.C', r'^(void newdemo_stop_playback\(\)\s*\{)', r'\1\n\tqp_timedemo_end();	/* qp: report and exit when timing */', 1),
-    ('MAIN/GAME.C', r'(\tlast_timer_value = timer_value;\n)', r'\1\tif (qp_timedemo_on) FrameTime = qp_timedemo_frametime();	/* qp */\n', 1),
+    ('MAIN/GAME.C', r'(\tlast_timer_value = timer_value;\n)', r'\1\tqp_nv_frame();	/* qp: the NV1 frame boundary, every game frame */\n\tif (qp_timedemo_on) FrameTime = qp_timedemo_frametime();	/* qp */\n', 1),
     # ---- renderer bridge (src/d1/qpface.c): render_face hands the whole face (after Parallax's own
     # backface test and lighting) to the NV1 patch path instead of the clipper + scanline mapper.
     # slot: 0 = quad, 1 = the side's first triangle (uvls / uvls+1), 2 = its second (temp_uvls).
