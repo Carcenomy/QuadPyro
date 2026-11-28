@@ -29,6 +29,7 @@ extern int qp_screen_w, qp_screen_h;
 extern unsigned char *qp_screen_base(void);
 extern ubyte gr_fade_table[];
 void *qp_alloc(size_t n);
+extern int nv_frame;	/* qpnv.c */
 extern int Window_clip_left, Window_clip_top, Window_clip_right, Window_clip_bot;	/* RENDER.C */
 
 int qp_face_on = 1;	/* -nvflat: 0 (faces go through Parallax's clipper to the flat fans) */
@@ -136,19 +137,50 @@ static void set_clip(int x0, int y0, int x1, int y1)
 	cx0 = x0; cy0 = y0; cx1 = x1; cy1 = y1; clip_set = 1;
 }
 
-/* canvas -> 640x480 mapping for the current canvas; clip to the canvas rectangle in canvas px
-   (inclusive), or the whole canvas when l > r */
-static double wl, wt, wr, wb;	/* window in canvas px, edges (exclusive right / bottom) */
-static void view_setup(int l, int t, int r, int bt)
+/* where the current canvas lands on the game screen (320x200 px): a canvas inside the screen buffer
+   by its address; an off-screen render buffer (cockpit, letterbox / death view) by its sub-canvas
+   position, which is where GAME.C copies it (gr_bm_ubitblt to bm_x, bm_y; the cockpit's
+   gr_ibitblt copies the whole buffer at 0,0, where its sub-canvas sits) */
+void qp_canvas_origin(int *ox, int *oy)
 {
 	unsigned char *base = qp_screen_base();
 	grs_bitmap *b = &grd_curcanv->cv_bitmap;
-	int off = (int)(b->bm_data - base), ox = 0, oy = 0;
+	int off = (int)(b->bm_data - base);
+	if (base && off >= 0 && off < qp_screen_w * qp_screen_h && b->bm_rowsize == qp_screen_w) { *ox = off % qp_screen_w; *oy = off / qp_screen_w; }
+	else { *ox = b->bm_x; *oy = b->bm_y; }
+}
+
+/* canvas -> 640x480 mapping for the current canvas; clip to the canvas rectangle in canvas px
+   (inclusive), or the whole canvas when l > r */
+static double wl, wt, wr, wb;	/* window in canvas px, edges (exclusive right / bottom) */
+static int clear_left, cleared_frame = -1;
+static void view_setup(int l, int t, int r, int bt)
+{
+	grs_bitmap *b = &grd_curcanv->cv_bitmap;
+	int ox = 0, oy = 0;
 	double sw = qp_screen_w ? qp_screen_w : 320, sh = qp_screen_h ? qp_screen_h : 200;
-	if (base && off >= 0 && off < qp_screen_w * qp_screen_h && b->bm_rowsize == qp_screen_w) { ox = off % qp_screen_w; oy = off / qp_screen_w; }
+	qp_canvas_origin(&ox, &oy);
 	cw2 = b->bm_w * 0.5; ch2 = b->bm_h * 0.5;
+	{	/* note each new 3D canvas geometry (cockpit, full screen, letterbox / death view) */
+		static int lw = -1, lh, lx, ly, lrs;
+		if (b->bm_w != lw || b->bm_h != lh || ox != lx || oy != ly || b->bm_rowsize != lrs) {
+			lw = b->bm_w; lh = b->bm_h; lx = ox; ly = oy; lrs = b->bm_rowsize;
+			fprintf(stderr, "qpface: frame %d: 3D canvas %dx%d at %d,%d (rowsize %d)\n", nv_frame, lw, lh, ox, oy, lrs);
+			clear_left = 4;	/* every flip buffer, plus one */
+		}
+	}
 	scx = nvd_width() / sw; scy = nvd_height() / sh;
 	offx = ox; offy = oy;
+	if (clear_left > 0 && cleared_frame != nv_frame) {	/* until the 2D overlay: black outside the new 3D window */
+		int X0 = (int)floor(ox * scx + 0.5), Y0 = (int)floor(oy * scy + 0.5);
+		int X1 = (int)floor((ox + b->bm_w) * scx + 0.5), Y1 = (int)floor((oy + b->bm_h) * scy + 0.5), W = nvd_width(), H = nvd_height();
+		cleared_frame = nv_frame; clear_left--;
+		set_clip(0, 0, W, H);
+		nvd_rect(0, 0, W, Y0, 0);
+		nvd_rect(0, Y1, W, H, 0);
+		nvd_rect(0, Y0, X0, Y1, 0);
+		nvd_rect(X1, Y0, W, Y1, 0);
+	}
 	if (l > r || t > bt) { l = 0; t = 0; r = b->bm_w - 1; bt = b->bm_h - 1; }
 	if (l < 0) l = 0;
 	if (t < 0) t = 0;

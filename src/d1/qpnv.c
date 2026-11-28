@@ -27,7 +27,8 @@ void qp_log(const char *fmt, ...) { va_list a; va_start(a, fmt); vfprintf(stderr
 void qp_fatal(const char *fmt, ...) { va_list a; va_start(a, fmt); vfprintf(stderr, fmt, a); va_end(a); exit(1); }
 void *qp_alloc(size_t n) { void *p = calloc(1, n ? n : 1); if (!p) qp_fatal("qpnv: out of memory (%u)\n", (unsigned)n); return p; }
 
-static int nv_up, nv_frame, nv_dump = -1;
+static int nv_up, nv_dump = -1;
+int nv_frame;	/* qpface.c logs it */
 extern int qp_face_on;	/* qpface.c */
 void qp_face_canvas_clip(void);
 void qp_face_set_level_slack(double f);
@@ -125,13 +126,11 @@ static void bitmap_avg(grs_bitmap *bm, int *r, int *g, int *b)
 }
 
 /* canvas coordinates (fix) -> 640x480 */
+void qp_canvas_origin(int *ox, int *oy);	/* qpface.c */
 static void to_screen(const g3s_point *p, float *out)
 {
-	unsigned char *base = qp_screen_base();
-	int off = (int)(grd_curcanv->cv_bitmap.bm_data - base), ox = 0, oy = 0;
-	if (base && off >= 0 && off < qp_screen_w * qp_screen_h && grd_curcanv->cv_bitmap.bm_rowsize == qp_screen_w) {
-		ox = off % qp_screen_w; oy = off / qp_screen_w;
-	}
+	int ox, oy;
+	qp_canvas_origin(&ox, &oy);
 	out[0] = (float)((p->p3_sx / 65536.0 + ox) * 640.0 / (qp_screen_w ? qp_screen_w : 320));
 	out[1] = (float)((p->p3_sy / 65536.0 + oy) * 480.0 / (qp_screen_h ? qp_screen_h : 200));
 }
