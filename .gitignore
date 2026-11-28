@@ -15,3 +15,5 @@ captures/*
 !captures/.gitkeep
 tools/winscp-*.local.*
 __pycache__/
+*.sow
+*.SOW

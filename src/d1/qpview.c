@@ -27,7 +27,7 @@
 void qp_nv_frame(void);	/* qpnv.c: flush, 2D layer, flip, -nvshot */
 void qp_clear_3d_canvas(void);	/* qpover.c */
 int qp_nv_is_up(void);
-extern int qp_interp_c, qp_obj_fast, nv_frame;
+extern int qp_interp_c, qp_obj_fast, nv_frame, qp_sow_on;
 
 static const char *who(int m, char *buf)
 {
@@ -46,10 +46,15 @@ int qp_view_main(void)
 	fix dist_scale = F1_0;
 	DWORD last = GetTickCount();
 	char wbuf[64];
+	fixang spin_h0;
 	if (!t) return 0;
 	if (Args[t + 1] && Args[t + 1][0] != '-') model = atoi(Args[t + 1]);
 	if (model < 0 || model >= N_polygon_models) model = 0;
 	ang.p = ang.b = 0; ang.h = 0x6000;	/* three-quarter view */
+	if ((t = FindArg("-qpviewdist")) != 0 && Args[t + 1]) dist_scale = (fix)(atof(Args[t + 1]) * 65536.0);	/* x the default distance */
+	if ((t = FindArg("-qpviewpitch")) != 0 && Args[t + 1]) ang.p = (fixang)(atof(Args[t + 1]) * 65536.0 / 360.0);	/* degrees */
+	if ((t = FindArg("-qpviewheading")) != 0 && Args[t + 1]) ang.h = (fixang)(atof(Args[t + 1]) * 65536.0 / 360.0);
+	spin_h0 = ang.h;
 	gr_set_current_canvas(NULL);
 	gr_palette_load(gr_palette);
 	key_flush();
@@ -74,6 +79,7 @@ int qp_view_main(void)
 			case KEY_SPACEBAR: spinning = !spinning; break;
 			case KEY_I: qp_interp_c = !qp_interp_c; break;
 			case KEY_F: qp_obj_fast = !qp_obj_fast; break;
+			case KEY_S: qp_sow_on = !qp_sow_on; break;
 			}
 		}
 		if (keyd_pressed[KEY_LEFT]) ang.h -= (fixang)fixmul(ft, 0x4000);
@@ -85,7 +91,7 @@ int qp_view_main(void)
 		if (keyd_pressed[KEY_EQUAL] || keyd_pressed[KEY_PADPLUS]) { dist_scale -= fixmul(ft, dist_scale); if (dist_scale < F1_0 / 8) dist_scale = F1_0 / 8; }
 		if (keyd_pressed[KEY_MINUS] || keyd_pressed[KEY_PADMINUS]) { dist_scale += fixmul(ft, dist_scale); if (dist_scale > F1_0 * 16) dist_scale = F1_0 * 16; }
 		if (spinning) ang.h += (fixang)fixmul(ft, 0x2000);
-		if (spin) { ang.h = (fixang)(0x6000 + frames * 0x2000); if (frames >= 9) return 1; }
+		if (spin) { ang.h = (fixang)(spin_h0 + frames * 0x2000); if (frames >= 9) return 1; }
 		/* the model, as the briefing draws it (POLYOBJ.C draw_model_picture) */
 		gr_set_current_canvas(NULL);
 		qp_clear_3d_canvas();
@@ -102,8 +108,8 @@ int qp_view_main(void)
 		gr_set_fontcolor(BM_XRGB(0, 31, 0), -1);
 		gr_printf(2, 2, "model %d/%d %s", model, N_polygon_models, who(model, wbuf));
 		gr_printf(2, 10, "%d submodels  qtex %d  btex %d  texels %.0f", po->n_models, Nvd.qpatches - q0, Nvd.bpatches - b0, Nvd.texels - tx0);
-		gr_printf(2, 18, "interp %s  robot fast path %s", qp_interp_c ? "C" : "asm", qp_obj_fast ? "on" : "off");
-		gr_printf(2, 190, "arrows Q E turn  +- zoom  PgUp PgDn model  Home ship  R reset  Space spin  Esc quit");
+		gr_printf(2, 18, "interp %s  robot fast path %s  SOW %s (S)", qp_interp_c ? "C" : "asm", qp_obj_fast ? "on" : "off", qp_sow_on ? "on" : "off");
+		gr_printf(2, 190, "arrows QE turn +- zoom PgUp/Dn model Home ship S sow Esc quit");
 		qp_nv_frame();
 		frames++;
 	}

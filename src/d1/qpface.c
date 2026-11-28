@@ -1191,6 +1191,48 @@ static void obj_piece(const g3s_point *a, const g3s_point *b, const g3s_point *c
 	}
 }
 
+/* a DESCENT.SOW rounded face (qpinterp.c), unclipped: corners pl[0..3] as rotated by the interpreter,
+   the rest of its 9-point surface in gp (grid indices 1 3 4 5 7), a light per corner (16.16, as uvl l).
+   emit() clips, splits for perspective and handles the near plane itself, so the face stays round at
+   the screen edges (Parallax's clipper would cut it into a flat polygon). 1 = drawn here. */
+long qp_obj_curved_n;
+int qp_obj_curved(grs_bitmap *bm, g3s_point **pl, const g3s_uvl *uvl, const g3s_point *gp, const fix *light)
+{
+	static const int GI[5] = { 1, 3, 4, 5, 7 };
+	v3 cv[4];
+	double su, sv, lu, lv, t0;
+	int k;
+	if (!qp_obj_on || qp_face_occ || !bm) return 0;
+	t0 = nvd_rdtsc();
+	palette_check();
+	ObjF.t = tex_get((((unsigned)bm) >> 1 & 0x7fffffffu) | 1u, bm);
+	if (!ObjF.t) { qp_obj_refused++; return 0; }
+	qp_face_canvas_clip();
+	memcpy(lclip, tri_clip, sizeof(lclip));
+	set_clip(lclip[0], lclip[1], lclip[2], lclip[3]);
+	for (k = 0; k < 4; k++) {
+		fix l = light[k];
+		if (l < 0) l = 0;
+		if (l > 0xffff) l = 0xffff;
+		K[k] = l * 32.0;
+		ObjF.u[k] = uvl[k].u; ObjF.v[k] = uvl[k].v;
+		cv[k].x = pl[k]->x / 65536.0; cv[k].y = pl[k]->y / 65536.0; cv[k].z = pl[k]->z / 65536.0;
+	}
+	su = uvd(ObjF.u[0], ObjF.v[0], ObjF.u[1], ObjF.v[1], ObjF.t->tw, ObjF.t->th); lu = uvd(ObjF.u[3], ObjF.v[3], ObjF.u[2], ObjF.v[2], ObjF.t->tw, ObjF.t->th);
+	sv = uvd(ObjF.u[0], ObjF.v[0], ObjF.u[3], ObjF.v[3], ObjF.t->tw, ObjF.t->th); lv = uvd(ObjF.u[1], ObjF.v[1], ObjF.u[2], ObjF.v[2], ObjF.t->tw, ObjF.t->th);
+	ObjF.W = pow2_at_least(su > lu ? su : lu, 4, 256);
+	ObjF.H = pow2_at_least(sv > lv ? sv : lv, 4, 256);
+	F = &ObjF;
+	M_flat = 0; Kok = 0;
+	M[0] = cv[0]; M[6] = cv[1]; M[8] = cv[2]; M[2] = cv[3];
+	for (k = 0; k < 5; k++) { M[GI[k]].x = gp[k].x / 65536.0; M[GI[k]].y = gp[k].y / 65536.0; M[GI[k]].z = gp[k].z / 65536.0; }
+	emit(cv, 0, 1, 0, 1, 0);
+	qp_obj_curved_n++; qp_obj_polys++;
+	qp_face_cyc += nvd_rdtsc() - t0;
+	qp_obj_cyc += nvd_rdtsc() - t0;
+	return 1;
+}
+
 /* qpnv.c's draw_tmap for objects: 1 = drawn here, 0 = not (the caller draws the flat fan) */
 int qp_obj_poly(grs_bitmap *bm, int n, g3s_point **v)
 {

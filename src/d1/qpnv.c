@@ -41,7 +41,7 @@ static void shot_parse(const char *s);
 void qp_overlay(void);	/* qpover.c */
 extern int qp_over_on, qp_over_nosend, qp_over_opaque, qp_spr_off, qp_obj_on;
 void qp_face_set_level_slack(double f);
-extern int qp_face_curves, qp_obj_fast, qp_face_fastgrid, qp_face_prof, qp_interp_c, qp_over_flashwin;
+extern int qp_face_curves, qp_obj_fast, qp_face_fastgrid, qp_face_prof, qp_interp_c, qp_over_flashwin, qp_sow_on;
 void qp_face_set_curve_deg(double d);
 void qp_face_set_trim_tex(double n);
 void qp_face_set_depth_ratio(double r);
@@ -127,6 +127,7 @@ static void nv_open(void)
 	if (FindArg("-nvslowgrid")) qp_face_fastgrid = 0;
 	if (FindArg("-nvfaceprof")) qp_face_prof = 1;
 	if (FindArg("-nvinterpasm")) qp_interp_c = 0;
+	if (FindArg("-nvnosow")) qp_sow_on = 0;	/* models as Parallax drew them (no DESCENT.SOW) */
 	if (FindArg("-nv2dflashwin")) qp_over_flashwin = 1;
 	if ((t = FindArg("-nvtrimtex")) != 0 && Args[t + 1]) qp_face_set_trim_tex(atof(Args[t + 1]));	/* trims must save this many texels */	/* flashes in the 3D window only */	/* Parallax's asm model interpreter (qpinterp.c: the C one) */	/* stage timings of the wall path (timedemo line) */	/* flat walls' grids evaluated point by point */	/* robots through the walls' full path */
 	if ((t = FindArg("-nvcurvedeg")) != 0 && Args[t + 1]) qp_face_set_curve_deg(atof(Args[t + 1]));

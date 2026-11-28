@@ -29,6 +29,10 @@ copy /y "%~dp0rund1.bat" "%DST%\" >nul
 copy /y "%~dp0runshot.bat" "%DST%\" >nul
 copy /y "%~dp0runplay.bat" "%DST%\" >nul
 copy /y "%~dp0runview.bat" "%DST%\" >nul
+rem DESCENT.SOW (render-only model changes) baked from the PIG and tools\descent_sow.txt; derived from
+rem the game data, so it is made here and deployed to the share, never committed
+python -I "%~dp0py\sowbake.py" "%~dp0..\..\refs\descent-data\DESCENT.PIG" "%~dp0descent_sow.txt" "%DST%\DESCENT.SOW" >nul
+if errorlevel 1 echo STAGE NOTE: DESCENT.SOW not baked (models drawn as Parallax drew them)
 :nod1
 echo STAGE OK: %DST%
 dir /b "%DST%"

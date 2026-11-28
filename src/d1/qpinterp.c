@@ -17,6 +17,8 @@
      model_light. Counted (qp_interp_rods): no Descent 1 model is expected to use it.
    - the asm returns AL from the caller's EAX (nothing meaningful); callers ignore it. */
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include "gr.h"
 #include "3d.h"
 #include "vecmat.h"
@@ -29,6 +31,67 @@ int qp_interp_c = 1;	/* -nvinterpasm: 0 (Parallax's asm draws models) */
 long qp_interp_models, qp_interp_polys, qp_interp_rods, qp_interp_bad;
 const unsigned char *qp_interp_poly;	/* the polygon opcode being drawn (NULL outside the interpreter) */
 const unsigned char *qp_interp_model;	/* the model data it belongs to */
+
+/* ---- DESCENT.SOW (tools/py/sowbake.py): per-polygon render changes, looked up by model and the
+   polygon's offset in its data. Version 1: rounded faces (a 9-point surface and corner normals). ---- */
+#include "polyobj.h"
+#pragma pack(push, 1)
+typedef struct { unsigned long off; unsigned short flags, pad; vms_vector grid[5], normal[4]; } sowrec;
+#pragma pack(pop)
+int qp_sow_on = 1;	/* -nvnosow: 0 */
+long qp_sow_records, qp_sow_drawn;
+static sowrec *SowRec[MAX_POLYGON_MODELS];
+static int SowN[MAX_POLYGON_MODELS], sow_loaded;
+int qp_nv_is_up(void);
+int qp_obj_curved(grs_bitmap *bm, g3s_point **pl, const g3s_uvl *uvl, const g3s_point *gp, const fix *light);
+static void sow_load(void)
+{
+	FILE *f = fopen("DESCENT.SOW", "rb");
+	char sig[4];
+	unsigned long nm, i, size, n;
+	sow_loaded = 1;
+	if (!f) { fprintf(stderr, "qpinterp: no DESCENT.SOW: models as Parallax drew them\n"); return; }
+	if (fread(sig, 1, 4, f) != 4 || memcmp(sig, "SOW1", 4) || fread(&nm, 4, 1, f) != 1) { fprintf(stderr, "qpinterp: DESCENT.SOW: not a SOW1 file\n"); fclose(f); return; }
+	for (i = 0; i < nm; i++) {
+		if (fread(&size, 4, 1, f) != 1 || fread(&n, 4, 1, f) != 1) break;
+		if (!n) continue;
+		if (i >= (unsigned long)N_polygon_models || i >= MAX_POLYGON_MODELS || (unsigned long)Polygon_models[i].model_data_size != size) {
+			fprintf(stderr, "qpinterp: DESCENT.SOW model %lu does not match this PIG: skipped\n", i);
+			fseek(f, (long)(n * sizeof(sowrec)), SEEK_CUR);
+			continue;
+		}
+		SowRec[i] = (sowrec *)malloc(n * sizeof(sowrec));
+		if (!SowRec[i] || fread(SowRec[i], sizeof(sowrec), n, f) != n) { free(SowRec[i]); SowRec[i] = NULL; break; }
+		SowN[i] = (int)n; qp_sow_records += (long)n;
+	}
+	fclose(f);
+	fprintf(stderr, "qpinterp: DESCENT.SOW: %ld polygon records\n", qp_sow_records);
+}
+static const sowrec *sow_find(const unsigned char *p)
+{
+	static int last = -1;
+	int m, k;
+	if (!sow_loaded) sow_load();
+	if (!qp_sow_records) return NULL;
+	if (last < 0 || !(p >= Polygon_models[last].model_data && p < Polygon_models[last].model_data + Polygon_models[last].model_data_size))
+		for (last = -1, m = 0; m < N_polygon_models && m < MAX_POLYGON_MODELS; m++)
+			if (p >= Polygon_models[m].model_data && p < Polygon_models[m].model_data + Polygon_models[m].model_data_size) { last = m; break; }
+	if (last < 0 || !SowN[last]) return NULL;
+	{
+		unsigned long off = (unsigned long)(p - Polygon_models[last].model_data);
+		for (k = 0; k < SowN[last]; k++) if (SowRec[last][k].off == off) return &SowRec[last][k];
+	}
+	return NULL;
+}
+/* the light of a polygon facing n (model space), as the asm computes it */
+static fix poly_light(vms_vector *n, fix model_light_)
+{
+	long d = -vm_vec_dotprod(&qp_View_matrix.fvec, n);
+	d = (long)((unsigned long)d * 3u);
+	d >>= 2;
+	d += F1_0 / 4;
+	return fixmul(d, model_light_);
+}
 
 #define MAX_POINTS_PER_POLY 25
 #define W(p, o) (*(const unsigned short *)((const unsigned char *)(p) + (o)))
@@ -94,6 +157,7 @@ static void run(unsigned char *p, int depth)
 			if (g3_check_normal_facing(VP(p, 4), VP(p, 16))) {
 				grs_bitmap *bm = bitmap_ptr[W(p, 28)];
 				fix l;
+				int used_glow = glow_num >= 0;
 				if (glow_num >= 0) {
 					l = glow_values[glow_num];
 					glow_num = -1;
@@ -108,7 +172,19 @@ static void run(unsigned char *p, int depth)
 				if (n > MAX_POINTS_PER_POLY) n = MAX_POINTS_PER_POLY;
 				for (i = 0; i < n; i++) point_list[i] = &Interp_point_list[W(p, 30 + i * 2)];
 				qp_interp_poly = p;
-				g3_draw_tmap(n, point_list, uvl, bm);
+				{
+					const sowrec *r = n == 4 && qp_sow_on && qp_nv_is_up() ? sow_find(p) : NULL;
+					int drawn = 0;
+					if (r) {	/* rounded: its surface points rotated like the model's, a light per corner */
+						g3s_point gp[5];
+						fix lk[4];
+						for (i = 0; i < 5; i++) g3_rotate_point(&gp[i], (vms_vector *)&r->grid[i]);
+						for (i = 0; i < 4; i++) lk[i] = used_glow ? l : poly_light((vms_vector *)&r->normal[i], model_light);
+						drawn = qp_obj_curved(bm, point_list, uvl, gp, lk);
+						if (drawn) qp_sow_drawn++;
+					}
+					if (!drawn) g3_draw_tmap(n, point_list, uvl, bm);
+				}
 				qp_interp_polys++;
 				n = W(p, 2);
 			}
