@@ -1,4 +1,4 @@
 # descent_sow.txt: what tools/py/sowbake.py changes in DESCENT.SOW (render only; gameplay reads none of it)
 #   round M [M ...]   closed prism rings of these models drawn round (`round *`: every model)
 
-round 43    # Pyro-GX: the engines (closed 4-face rings)
+round 43    # Pyro-GX: the gun barrels (closed 4-face rings; the engines need split-side support first)

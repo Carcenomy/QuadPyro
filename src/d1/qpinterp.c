@@ -173,7 +173,7 @@ static void run(unsigned char *p, int depth)
 				for (i = 0; i < n; i++) point_list[i] = &Interp_point_list[W(p, 30 + i * 2)];
 				qp_interp_poly = p;
 				{
-					const sowrec *r = n == 4 && qp_sow_on && qp_nv_is_up() ? sow_find(p) : NULL;
+					const sowrec *r = n == 4 && qp_sow_on && qp_nv_is_up() && Gr_scanline_darkening_level >= GR_FADE_LEVELS ? sow_find(p) : NULL;	/* cloaked: Parallax's special drawer (OBJECT.C), so the normal path */
 					int drawn = 0;
 					if (r) {	/* rounded: its surface points rotated like the model's, a light per corner */
 						g3s_point gp[5];
