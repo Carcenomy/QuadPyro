@@ -228,14 +228,35 @@ int main(int argc, char **argv)
 	SetUnhandledExceptionFilter(crash);
 	atexit(nv_close);
 
-	memset(&dm, 0, sizeof(dm));
-	dm.dmSize = sizeof(dm);
-	dm.dmPelsWidth = 640; dm.dmPelsHeight = 480; dm.dmBitsPerPel = bpp;
-	dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
-	r = ChangeDisplaySettings(&dm, CDS_FULLSCREEN);
-	if (r != DISP_CHANGE_SUCCESSFUL) { say("640x480x%d: unsupported (ChangeDisplaySettings %ld)\n", bpp, r); return 1; }
-	mode_set = 1;
-	say("display 640x480x%d set\n", bpp);
+	{	/* Win95 changes colour depth only with a restart (ChangeDisplaySettings -> DISP_CHANGE_RESTART):
+		   if the desktop is already at this depth, only the resolution is set */
+		HDC sdc = GetDC(NULL);
+		int cur = GetDeviceCaps(sdc, BITSPIXEL), cw = GetDeviceCaps(sdc, HORZRES), ch = GetDeviceCaps(sdc, VERTRES);
+		ReleaseDC(NULL, sdc);
+		say("desktop now %dx%dx%d\n", cw, ch, cur);
+		if (cur != bpp) {
+			memset(&dm, 0, sizeof(dm));
+			dm.dmSize = sizeof(dm);
+			dm.dmPelsWidth = 640; dm.dmPelsHeight = 480; dm.dmBitsPerPel = bpp;
+			dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
+			r = ChangeDisplaySettings(&dm, CDS_FULLSCREEN);
+			if (r != DISP_CHANGE_SUCCESSFUL) {
+				say("640x480x%d: unsupported from a %d bpp desktop (ChangeDisplaySettings %ld%s)\n", bpp, cur, r,
+					r == DISP_CHANGE_RESTART ? " = needs a restart: set the desktop to this colour depth and run again" : "");
+				return 1;
+			}
+			mode_set = 1;
+		} else if (cw != 640 || ch != 480) {
+			memset(&dm, 0, sizeof(dm));
+			dm.dmSize = sizeof(dm);
+			dm.dmPelsWidth = 640; dm.dmPelsHeight = 480;
+			dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
+			r = ChangeDisplaySettings(&dm, CDS_FULLSCREEN);
+			if (r != DISP_CHANGE_SUCCESSFUL) { say("640x480 at %d bpp: unsupported (ChangeDisplaySettings %ld)\n", bpp, r); return 1; }
+			mode_set = 1;
+		}
+		say("display 640x480x%d %s\n", bpp, mode_set ? "set" : "(desktop as it is)");
+	}
 
 	memset(&wc, 0, sizeof(wc));
 	wc.lpfnWndProc = wndproc; wc.hInstance = GetModuleHandle(NULL); wc.lpszClassName = "nv8test";
