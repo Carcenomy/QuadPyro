@@ -61,9 +61,10 @@ static void expand_lit(const nvtexref *t, u16 *d)
 	int x, y;
 	for (y = 0; y < t->h; y++) {
 		const unsigned char *r = t->ix + y * t->ixpitch;
+		const unsigned short *m = t->map ? t->map + y * t->ixpitch : NULL;
 		int l = t->la + t->lc * y, st = t->lb + t->ld * y;
 		for (x = 0; x < t->w; x++, r += t->sx, l += st) {
-			int i = *r;
+			int i = m ? t->ix[m[x * t->sx]] : *r;
 			*d++ = (u16)(t->cut ? (i == 255 ? 0 : (t->pal[((l >> 16) << 8) + i] | 0x8000)) : t->pal[((l >> 16) << 8) + i]);
 		}
 	}
@@ -439,8 +440,44 @@ static void nv_texels_lit(volatile NvSubchannel *subch, volatile V032 *color, co
 	}
 }
 
+/* the mapped form: as nv_texels_lit, each index fetched through the face's texel map */
+static void nv_texels_map(volatile NvSubchannel *subch, volatile V032 *color, const nvtexref *t)
+{
+	int avail = 0, y, sx = t->sx;
+	const u16 *pal = t->pal;
+	const unsigned char *bm = t->ix;
+	for (y = 0; y < t->h; y++) {
+		const unsigned short *r = t->map + y * t->ixpitch;
+		int l = t->la + t->lc * y, st = t->lb + t->ld * y;
+		int n = t->w >> 1;
+		while (n > 0) {
+			int k, i;
+			if (avail < 4) { do avail = nv_free(subch); while (avail < 4); }
+			k = avail >> 2;
+			if (k > n) k = n;
+			if (k > 27) k = 27;
+			if (t->cut)
+				for (i = 0; i < k; i++) {
+					int a = bm[r[0]], b = bm[r[sx]];
+					U032 c0 = a == 255 ? 0 : (U032)(pal[((l >> 16) << 8) + a] | 0x8000);
+					U032 c1 = b == 255 ? 0 : (U032)(pal[(((l + st) >> 16) << 8) + b] | 0x8000);
+					color[i] = c0 | (c1 << 16);
+					r += sx << 1; l += st << 1;
+				}
+			else
+				for (i = 0; i < k; i++) {
+					U032 c0 = pal[((l >> 16) << 8) + bm[r[0]]], c1 = pal[(((l + st) >> 16) << 8) + bm[r[sx]]];
+					color[i] = c0 | (c1 << 16);
+					r += sx << 1; l += st << 1;
+				}
+			n -= k; avail -= k * 4;
+		}
+	}
+}
+
 static void nv_texels(volatile NvSubchannel *subch, volatile V032 *color, const nvtexref *t)
 {
+	if (t->map) { nv_texels_map(subch, color, t); return; }
 	if (t->ix) { nv_texels_lit(subch, color, t); return; }
 	{
 	int avail = 0, y;
@@ -468,14 +505,29 @@ static int code_of(int n)
 	return c;	/* NVLIB_WH4 .. NVLIB_WH256 are log2 (NV32.H NV_xTM_SUBDIVIDE) */
 }
 
+/* round to nearest: one FISTP (VC6's (int) and floor() each reload the FPU control word, ~50-100
+   cycles a time on the P5; 18 of them per patch) */
+#if defined(_MSC_VER) && defined(_M_IX86)
+static __inline int rnd(float x)
+{
+	int i;
+	__asm {
+		fld x
+		fistp i
+	}
+	return i;
+}
+#else
+static int rnd(float x) { return (int)floor(x + 0.5f); }
+#endif
 static U032 pt12d4(float x, float y)
 {
-	int ix = (int)floor(x * 16.0f + 0.5f), iy = (int)floor(y * 16.0f + 0.5f);
+	int ix = rnd(x * 16.0f), iy = rnd(y * 16.0f);
 	return ((U032)(iy & 0xFFFF) << 16) | (U032)(ix & 0xFFFF);
 }
 static U032 pt16(float x, float y)
 {
-	int ix = (int)floor(x + 0.5f), iy = (int)floor(y + 0.5f);
+	int ix = rnd(x), iy = rnd(y);
 	if (ix < -16000) ix = -16000; if (ix > 16000) ix = 16000;
 	if (iy < -16000) iy = -16000; if (iy > 16000) iy = 16000;
 	return ((U032)(iy & 0xFFFF) << 16) | (U032)(ix & 0xFFFF);

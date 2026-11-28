@@ -34,6 +34,11 @@ typedef struct {
 	const u16 *pal;
 	int la, lb, lc, ld, cut;
 	int copy;	/* p points at a buffer the caller reuses: copied if the draw is deferred */
+	/* Mapped form (map != NULL, with ix): the region is an image of indices into ix, so texel (x, y)
+	   is palette index ix[map[y * ixpitch + x * sx]] (one more load while streaming). A face keeps
+	   its texel map (from its uv) and a copy of its 64x64 bitmap; an animation frame only replaces
+	   the bitmap copy. */
+	const unsigned short *map;
 } nvtexref;
 
 typedef struct {

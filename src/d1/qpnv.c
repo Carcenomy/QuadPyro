@@ -32,6 +32,7 @@ int nv_frame;	/* qpface.c logs it */
 extern int qp_face_on, qp_face_nosubmit;	/* qpface.c */
 void qp_face_canvas_clip(void);
 void qp_face_set_level_slack(double f);
+void qp_face_set_depth_ratio(double r);
 
 static HWND nv_wnd;
 static void nv_close(void) { if (nv_up) nvd_shutdown(); nv_up = 0; }
@@ -68,9 +69,10 @@ static void nv_open(void)
 	nv_up = 1;
 	atexit(nv_close);
 	if ((t = FindArg("-nvdump")) != 0 && Args[t + 1]) nv_dump = atoi(Args[t + 1]);
-	if (FindArg("-nvflat")) qp_face_on = 0;
-	if (FindArg("-nvnosubmit")) qp_face_nosubmit = 1;
-	if ((t = FindArg("-nvlevel")) != 0 && Args[t + 1]) qp_face_set_level_slack(atof(Args[t + 1]));	/* faces through Parallax's clipper as flat fans (stage 1) */
+	if (FindArg("-nvflat")) qp_face_on = 0;	/* faces through Parallax's clipper as flat fans (stage 1) */
+	if (FindArg("-nvnosubmit")) qp_face_nosubmit = 1;	/* all face work, nothing sent: the CPU cost alone */
+	if ((t = FindArg("-nvlevel")) != 0 && Args[t + 1]) qp_face_set_level_slack(atof(Args[t + 1]));	/* rip level rule */
+	if ((t = FindArg("-nvdepth")) != 0 && Args[t + 1]) qp_face_set_depth_ratio(atof(Args[t + 1]));	/* far/near depth before a split */
 	nvd_begin_frame();
 }
 
