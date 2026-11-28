@@ -168,33 +168,31 @@ void qp_render_canvas_key(void)
 #define TH 8
 #define NTX (320 / TW)
 #define NTY (200 / TH)
-static ubyte Shadow[2][200][320];	/* what each NV1 buffer holds outside the 3D window */
-static int shadow_ok[2], shadow_gen, last_win[4] = { -1, -1, -1, -1 };
-static u16 runbuf[16 * TW * TH];
-static void draw_run(const ubyte *scr, int tx, int ty, int n, int cut)
+/* the screen converted to cutout ARGB1555 (255 -> 0), redone per tile only when its bytes change;
+   patches read their texels straight from it (it is not touched again before this frame's flip,
+   which sends anything queued). Wub 180814: converting every tile over the 3D each frame cost ~2.6 ms. */
+static u16 Conv[200][320];
+static ubyte Src[200][320];	/* the bytes Conv was made from */
+static ubyte all255[NTY][NTX];
+static unsigned version[NTY][NTX], held[2][NTY][NTX];	/* held: the version each NV1 buffer shows (outside the 3D) */
+static int conv_ok, conv_gen, last_win[4] = { -1, -1, -1, -1 };
+
+static void draw_run(int tx, int ty, int n)
 {
 	nvtexref r;
 	float p[4][2];
-	int x, y, W = n * TW;
 	double sx = nvd_width() / 320.0, sy = nvd_height() / 200.0;
-	for (y = 0; y < TH; y++) {
-		const ubyte *row = scr + (ty * TH + y) * 320 + tx * TW;
-		u16 *d = runbuf + y * W;
-		if (cut) for (x = 0; x < W; x++) d[x] = (u16)(row[x] == 255 ? 0 : (Raw555[row[x]] | 0x8000));
-		else for (x = 0; x < W; x++) d[x] = Raw555[row[x]];
-	}
 	memset(&r, 0, sizeof(r));
-	r.p = runbuf; r.pitch = W; r.w = W; r.h = TH; r.copy = 1;
+	r.p = &Conv[ty * TH][tx * TW]; r.pitch = 320; r.w = n * TW; r.h = TH;
 	p[0][0] = (float)(tx * TW * sx); p[0][1] = (float)(ty * TH * sy);
 	p[1][0] = p[0][0]; p[1][1] = (float)((ty + 1) * TH * sy);
 	p[2][0] = (float)((tx + n) * TW * sx); p[2][1] = p[0][1];
 	p[3][0] = p[2][0]; p[3][1] = p[1][1];
-	if (!qp_over_nosend) nvd_patch(&r, (const float (*)[2])p, 4, qp_over_opaque ? 0 : cut);
-	qp_ov_patches++; qp_ov_texels += (double)W * TH;
+	if (!qp_over_nosend) nvd_patch(&r, (const float (*)[2])p, 4, !qp_over_opaque);
+	qp_ov_patches++; qp_ov_texels += (double)r.w * TH;
 }
 
-/* at the flip, after the 3D (qpnv.c). Wub 175516: the byte-at-a-time version cost ~7 ms a frame of
-   CPU; this one compares 32 bits at a time and touches the shadow only outside the 3D window. */
+/* at the flip, after the 3D (qpnv.c) */
 double qp_ov_cyc;	/* whole run: CPU cycles in qp_overlay (incl. sending) */
 void qp_overlay(void)
 {
@@ -204,58 +202,55 @@ void qp_overlay(void)
 	if (!qp_over_on || !scr || qp_screen_w != 320 || qp_screen_h != 200) return;	/* game screen modes only (320x200) */
 	t0 = nvd_rdtsc();
 	palette_check();
-	if (pal_gen != shadow_gen) { shadow_ok[0] = shadow_ok[1] = 0; shadow_gen = pal_gen; }
 	{
 		int x, y, w, h;
 		qp_face_saw_3d(&x, &y, &w, &h);
 		if (w > 0) { win[0] = x; win[1] = y; win[2] = x + w; win[3] = y + h; have3d = 1; }
 	}
-	if (memcmp(win, last_win, sizeof(win))) { shadow_ok[0] = shadow_ok[1] = 0; memcpy(last_win, win, sizeof(win)); }
+	if (pal_gen != conv_gen || memcmp(win, last_win, sizeof(win))) {	/* everything again, to both buffers */
+		conv_ok = 0; conv_gen = pal_gen; memcpy(last_win, win, sizeof(win));
+		memset(held, 0xff, sizeof(held));
+	}
 	qp_face_clip_none();
 	for (ty = 0; ty < NTY; ty++) {
 		int kind[NTX], y0 = ty * TH;
 		int rows_in = have3d && y0 < win[3] && y0 + TH > win[1];
 		for (tx = 0; tx < NTX; tx++) {
 			int x0 = tx * TW, y;
-			if (rows_in && x0 < win[2] && x0 + TW > win[0]) {	/* over the 3D: drawn unless it is all 255 */
-				const unsigned *p = (const unsigned *)(scr + y0 * 320 + x0);
+			const unsigned *p = (const unsigned *)(scr + y0 * 320 + x0);
+			unsigned *s = (unsigned *)&Src[y0][x0];
+			unsigned d = 0;
+			if (conv_ok)
+				for (y = 0; y < TH; y++, p += 320 / 4, s += 320 / 4) d |= (p[0] ^ s[0]) | (p[1] ^ s[1]) | (p[2] ^ s[2]) | (p[3] ^ s[3]);
+			if (!conv_ok || d) {	/* changed: convert it again */
 				unsigned a = 0xffffffffu;
-				for (y = 0; y < TH; y++, p += 320 / 4) a &= p[0] & p[1] & p[2] & p[3];
-				kind[tx] = a == 0xffffffffu ? 0 : 2;
-			} else {	/* outside: sent when it differs from what this buffer holds */
-				const unsigned *p = (const unsigned *)(scr + y0 * 320 + x0);
-				unsigned *s = (unsigned *)&Shadow[b][y0][x0];
-				unsigned d = 0;
-				if (shadow_ok[b])
-					for (y = 0; y < TH; y++, p += 320 / 4, s += 320 / 4) d |= (p[0] ^ s[0]) | (p[1] ^ s[1]) | (p[2] ^ s[2]) | (p[3] ^ s[3]);
-				if (!shadow_ok[b] || d) {
-					int any255 = 0;
-					p = (const unsigned *)(scr + y0 * 320 + x0);
-					s = (unsigned *)&Shadow[b][y0][x0];
-					for (y = 0; y < TH; y++, p += 320 / 4, s += 320 / 4) {
-						int i;
-						for (i = 0; i < 4; i++) {
-							unsigned v = p[i], t = ~v;	/* a byte of v is 255 iff that byte of t is 0 */
-							if ((t - 0x01010101u) & ~t & 0x80808080u) any255 = 1;
-							s[i] = v;
-						}
-					}
-					kind[tx] = any255 ? 2 : 1;
-				} else kind[tx] = 0;
+				for (y = 0; y < TH; y++) {
+					const ubyte *row = scr + (y0 + y) * 320 + x0;
+					u16 *c = &Conv[y0 + y][x0];
+					int x;
+					memcpy(&Src[y0 + y][x0], row, TW);
+					for (x = 0; x < TW; x += 4) a &= *(const unsigned *)(row + x);
+					for (x = 0; x < TW; x++) c[x] = (u16)(row[x] == 255 ? 0 : (Raw555[row[x]] | 0x8000));
+				}
+				all255[ty][tx] = a == 0xffffffffu;
+				version[ty][tx]++;
 			}
+			if (rows_in && x0 < win[2] && x0 + TW > win[0]) kind[tx] = !all255[ty][tx];	/* over the 3D: every frame unless all 3D */
+			else kind[tx] = held[b][ty][tx] != version[ty][tx];	/* outside: when this buffer doesn't show it yet */
+			held[b][ty][tx] = version[ty][tx];
 		}
-		for (tx = 0; tx < NTX; ) {	/* runs of one kind, 1/2/4/8/16 tiles */
+		for (tx = 0; tx < NTX; ) {	/* runs of 1, 2, 4, 8 or 16 tiles */
 			int n = 1;
 			if (!kind[tx]) { tx++; continue; }
 			while (n < 16 && tx + n * 2 <= NTX) {
-				for (k = n; k < n * 2 && kind[tx + k] == kind[tx]; k++) ;
+				for (k = n; k < n * 2 && kind[tx + k]; k++) ;
 				if (k < n * 2) break;
 				n *= 2;
 			}
-			draw_run(scr, tx, ty, n, kind[tx] == 2);
+			draw_run(tx, ty, n);
 			tx += n;
 		}
 	}
-	shadow_ok[b] = 1;
+	conv_ok = 1;
 	qp_ov_cyc += nvd_rdtsc() - t0;
 }
