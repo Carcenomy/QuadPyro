@@ -6,8 +6,11 @@ NVIDIA NV1 (Diamond Edge 3D) with the card's own curved patches.
 
 You need
 --------
-- Windows 95 with an NV1 card and its driver, desktop at 640x480 in
-  16-bit colour.
+- Windows 95 with DirectX 5 or better, and an NV1 card (2MB) with its
+  driver (only 4.02.244 tested), desktop at 640x480 in 16-bit colour.
+- A folder you can write to: the game saves DESCENT.SOW, its log and the
+  pilot files beside QUADPYRO.EXE.
+- For music: the MIDI mapper pointed at the NV1 wavetable (or any synth).
 - Your own Descent 1.4 or 1.5 (registered) game files, from your Descent
   folder (CD install or a digital copy). Copy these three here:
       DESCENT.HOG   levels, sounds, palettes   } the game will not start
