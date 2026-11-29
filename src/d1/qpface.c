@@ -320,6 +320,28 @@ void qp_face_clip_canvas(void)	/* sprites: draw in the whole current canvas, in 
 	set_clip(cx0, cy0, cx1, cy1);
 }
 void qp_face_clip_none(void) { set_clip(0, 0, nvd_width(), nvd_height()); }
+/* RENDER.C's portal clear (Clear_window 2): black over each portal into a segment past the render
+   list, in canvas px (inclusive), drawn before the segments as DOS drew it, so walls drawn after cover
+   it. Into the canvas (gr_rect) it went to the 2D layer, which lies over the 3D: a near terminal
+   portal blacked out the whole 3D window for a frame (Wub 151809 capture, 23.9 s). */
+int qp_nv_is_up(void);
+long qp_portal_clears;
+void qp_portal_clear(int l, int t, int r, int b)
+{
+	if (!qp_nv_is_up() || !qp_face_on) { gr_rect(l, t, r, b); return; }
+	if (qp_face_occ) return;	/* recorded frames: no clear (the faces cover it) */
+	view_setup(l, t, r, b);
+	if (cx1 <= cx0 || cy1 <= cy0) return;
+	set_clip(cx0, cy0, cx1, cy1);
+	nvd_rect(cx0, cy0, cx1, cy1, 0);
+	qp_portal_clears++;
+	{	/* the big ones (these were the black frames): logged, a few */
+		static int said;
+		grs_bitmap *bm = &grd_curcanv->cv_bitmap;
+		double share = (double)(r - l + 1) * (b - t + 1) / ((double)bm->bm_w * bm->bm_h);
+		if (share > 0.5 && said < 6) { said++; fprintf(stderr, "qpface: frame %d: portal clear over %.0f%% of the 3D window (now under the walls)\n", nv_frame, share * 100.0); }
+	}
+}
 void qp_face_window(int *o) { o[0] = cx0; o[1] = cy0; o[2] = cx1; o[3] = cy1; }	/* the current window (screen px, exclusive) */
 
 /* qpnv.c draws Parallax-clipped polygons (objects) in the whole canvas */
