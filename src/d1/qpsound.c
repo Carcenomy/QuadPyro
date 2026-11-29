@@ -139,8 +139,10 @@ WORD sosDIGIStartSample(WORD driver, _SOS_START_SAMPLE *s)
 {
 	LPDIRECTSOUNDBUFFER b;
 	int h;
+	static int nosfx = -1;	/* -qpnosfx: no sound effects, music still on (timing what each costs) */
 	(void)driver;
-	if (!ds) return _ERR_NO_SLOTS;
+	if (nosfx < 0) nosfx = FindArg("-qpnosfx") != 0;
+	if (!ds || nosfx) return _ERR_NO_SLOTS;
 	for (h = 0; h < _MAX_VOICES; h++) {	/* a free voice: none, or one that has finished */
 		DWORD st = 0;
 		if (!voice[h].b) break;
