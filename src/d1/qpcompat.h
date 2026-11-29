@@ -94,7 +94,8 @@ int qp_endlevel_test(void);	/* qpexit.c: -qpendlevel */
 void qp_endlevel_tick(void);
 void qp_title_nv1(void);
 void qp_first_start(void);
-int qp_ticker(void);	/* qpplat.c: TICKER, the BIOS's 18.2 Hz count, from the Win32 clock */	/* qpfirst.c: game files check, DESCENT.SOW baked if missing */
+int qp_ticker(void);
+int qp_credit_line(char *buf);	/* qpcredit.c: QuadPyro's credits after Parallax's */	/* qpplat.c: TICKER, the BIOS's 18.2 Hz count, from the Win32 clock */	/* qpfirst.c: game files check, DESCENT.SOW baked if missing */
 void qp_mark(int b);	/* qpnv.c: frame split (GameLoop) */	/* qptitle.c: our title card (NV1 sphere) */
 void qp_clear_3d_canvas(void);	/* qpover.c */
 struct _grs_canvas;

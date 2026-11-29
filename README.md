@@ -23,4 +23,7 @@ bakes it on its first start (about 3 s on a P200) and again whenever its format 
 `out\makesow.exe` (not shipped) does the same by hand (`makesow GAME_FOLDER`). The C baker (`src\sowbake.c`) and the
 Python reference (`tools\py\sowbake.py`) write identical files; `tools\stage.bat` checks.
 
+Every command-line option, the timedemo runs we used on Wub and what the log lines mean are in
+`docs\README.TXT` (shipped as README.TXT).
+
 See `docs\formats.md` for verified formats and the scene's data, `docs\plan.md` for the plan.

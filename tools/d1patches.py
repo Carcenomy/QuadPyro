@@ -14,6 +14,9 @@ Force-included into every file: src/d1/qpcompat.h (DOS keywords, REGS/int386 tha
 """
 
 PATCHES = [
+    # ---- credits: QuadPyro's lines (src/d1/qpcredit.c) after Parallax's credits.txb, same markup ----
+    ('MAIN/CREDITS.C', '\t\t\t} else\t{\n\t\t\t\t//fseek( file, 0, SEEK_SET);',
+     '\t\t\t} else if (qp_credit_line(buffer[buffer_line])) {\t/* qp: our lines after Parallax\'s */\n\t\t\t} else\t{\n\t\t\t\t//fseek( file, 0, SEEK_SET);', 1),
     # ---- the kill matrix (network scores): Parallax's plain prompt, not the one offering Print Screen
     # (string 552 'Press any key to continue (Print Screen to save screenshot)'; 444 is 'Press any key or
     # button to continue...'). The user, 2026-11-29: scrub the screenshot text, nothing else.

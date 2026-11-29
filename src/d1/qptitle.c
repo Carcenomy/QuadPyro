@@ -199,7 +199,7 @@ void qp_title_nv1(void)
 			gr_printf(0x8000, 150, "NV1 ENHANCED");
 			gr_set_curfont(Gamefonts[GFONT_SMALL]);
 			gr_set_fontcolor(BM_XRGB(20, 28, 26), -1);
-			gr_printf(0x8000, 176, "curved surfaces by the NVIDIA NV1");
+			gr_printf(0x8000, 176, "NVIDIA Quadratic Rendering Enabled");
 		}
 		qp_nv_frame();
 		frames++;
