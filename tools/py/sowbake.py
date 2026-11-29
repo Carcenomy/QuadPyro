@@ -192,6 +192,80 @@ def ring_ends(pts, polys, axis, faces, ring_pis):
         if P: recs[poly['off']] = P
     return recs
 
+def closed_cones(pts, polys, skip):
+    """[(apex, [poly indices in fan order])]: closed fans of triangles round one apex (missile noses,
+    spikes), each sharing its two apex edges with its neighbours, one turn angle all round"""
+    tris = {}
+    for pi, p in enumerate(polys):
+        if pi in skip or len(p['idx']) != 3 or any(i not in pts for i in p['idx']): continue
+        tris[pi] = [pts[i] for i in p['idx']]
+    by_vert = collections.defaultdict(list)
+    for pi, P in tris.items():
+        for v in P: by_vert[ps.key(v)].append(pi)
+    out, used = [], set()
+    for vk, fan in by_vert.items():
+        fan = [pi for pi in fan if pi not in used]
+        if not 3 <= len(fan) <= 12: continue
+        # neighbours: triangles sharing an edge from the apex
+        def others(pi): return [ps.key(v) for v in tris[pi] if ps.key(v) != vk]
+        nbr = collections.defaultdict(list)
+        for pi in fan:
+            for o in others(pi): nbr[o].append(pi)
+        if not all(len(x) == 2 for x in nbr.values()) or len(nbr) != len(fan): continue
+        # walk the fan in order
+        order, cur, prev_edge = [fan[0]], fan[0], others(fan[0])[0]
+        while len(order) < len(fan):
+            e = [o for o in others(cur) if o != prev_edge][0]
+            nxt = [x for x in nbr[e] if x != cur][0]
+            if nxt in order: break
+            order.append(nxt); cur, prev_edge = nxt, e
+        if len(order) != len(fan): continue
+        def normal(pi):
+            P = tris[pi]
+            return unit(cross(sub(P[1], P[0]), sub(P[2], P[0])))
+        turns = [math.degrees(math.acos(max(-1, min(1, dot(normal(order[k]), normal(order[(k + 1) % len(order)])))))) for k in range(len(order))]
+        if max(turns) - min(turns) > 12 or min(turns) < 5: continue
+        apex = [v for v in tris[fan[0]] if ps.key(v) == vk][0]
+        used |= set(order)
+        out.append((apex, order))
+    return out
+
+def round_cone(pts, polys, apex, order):
+    """a fan's triangles as patches with the base edge bowed onto the circle round the axis (apex to the
+    base corners' centre) and normals of the cone at each corner: {poly offset: [patch]}"""
+    base = {}
+    for pi in order:
+        for i in polys[pi]['idx']:
+            if ps.key(pts[i]) != ps.key(apex): base[ps.key(pts[i])] = pts[i]
+    bc = scl(tuple(sum(c) for c in zip(*base.values())), 1.0 / len(base))
+    axis = unit(sub(apex, bc))	# base -> apex
+    h = dot(sub(apex, bc), axis)
+    def foot(p): return add(bc, scl(axis, dot(sub(p, bc), axis)))
+    def radial(p): return sub(p, foot(p))
+    def onto(p, r):
+        f = foot(p); d = sub(p, f)
+        return add(f, scl(unit(d), r)) if mag(d) > 1e-9 else p
+    def cone_n(p):	# outward cone normal at a base direction p
+        r = mag(radial(p))
+        return unit(add(scl(unit(radial(p)), h), scl(axis, r))) if r > 1e-9 else axis
+    recs = {}
+    for pi in order:
+        poly = polys[pi]
+        C = [pts[i] for i in poly['idx']]
+        ka = [k for k in range(3) if ps.key(C[k]) == ps.key(apex)][0]
+        b1, b2 = (ka + 1) % 3, (ka + 2) % 3	# polygon order: apex, b1, b2
+        R1, R2 = mag(radial(C[b1])), mag(radial(C[b2]))
+        m = onto(scl(add(C[b1], C[b2]), 0.5), (R1 + R2) / 2)
+        A = C[ka]
+        # patch corners c0 = b1, c1 = b2, c2 = c3 = apex: M3 the bowed base, M1 / M7 the straight sides
+        M3, M1, M7, M5 = m, scl(add(C[b1], A), 0.5), scl(add(C[b2], A), 0.5), A
+        M4 = onto(scl(add(m, A), 0.5), (R1 + R2) / 4)
+        N = [cone_n(C[b1]), cone_n(C[b2]), cone_n(m), cone_n(m)]
+        n0 = unit(cross(sub(C[1], C[0]), sub(C[2], C[0])))
+        if dot(n0, N[2]) < 0: N = [scl(n, -1) for n in N]
+        recs[poly['off']] = [((b1, b2, ka, ka), [M1, M3, M4, M5, M7], N)]
+    return recs
+
 def fixv(v): return struct.pack('<3i', *[int(round(x * 65536.0)) for x in v])
 
 def main():
@@ -215,7 +289,7 @@ def main():
     for mi, mo in enumerate(models):
         recs = {}
         if mi in want:
-            nring = ncap = 0
+            nring = ncap = ncone = 0
             for k in range(mo['n_models']):
                 if want[mi] is not None and k not in want[mi]: continue
                 pts, polys = {}, []
@@ -226,7 +300,9 @@ def main():
                     recs.update(round_ring(pts, polys, axis, faces)); nring += 1
                     for off, P in ring_ends(pts, polys, axis, faces, ring_pis).items():
                         if off not in recs: recs[off] = P; ncap += 1
-            print('model %d: %d rings, %d ends (caps and muzzles), %d records' % (mi, nring, ncap, len(recs)))
+                for apex, order in closed_cones(pts, polys, ring_pis):
+                    recs.update(round_cone(pts, polys, apex, order)); ncone += 1
+            print('model %d: %d rings, %d ends (caps and muzzles), %d cones, %d records' % (mi, nring, ncap, ncone, len(recs)))
         blob.append(struct.pack('<II', mo['size'], len(recs)))
         for off in sorted(recs):
             P = recs[off]
