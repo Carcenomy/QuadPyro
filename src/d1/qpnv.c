@@ -214,7 +214,16 @@ static void shot(int f)
 }
 
 static DWORD last_3d_flip, last_present;
-static int in_pump;
+static int in_pump, pump_spaced;	/* spaced pump calls since the last 3D flip */
+static double pump_last_ms;
+static double qp_ms(void)	/* QPC in ms (GetTickCount ticks in 55 ms steps on Win95) */
+{
+	static LARGE_INTEGER f;
+	LARGE_INTEGER n;
+	if (!f.QuadPart) QueryPerformanceFrequency(&f);
+	QueryPerformanceCounter(&n);
+	return (double)n.QuadPart * 1000.0 / (double)f.QuadPart;
+}
 static void pump_messages(void)
 {
 	MSG msg;
@@ -223,17 +232,26 @@ static void pump_messages(void)
 /* Parallax's waiting loops (KEY.C's key_inkey / key_checkch / key_getch ..., the VGA retrace wait,
    the timer) call this: Windows messages (the keyboard) are taken, and while no 3D frame has been
    drawn for a while (title screens, menus, briefings, scores) the 320x200 screen is shown through the
-   2D layer at up to ~35 Hz. */
+   2D layer at up to ~35 Hz.
+   Only once Parallax is really waiting: no 3D flip for 120 ms (QPC) AND the pump called at least 4
+   times since, 10 ms or more apart. In flight the pump runs once a frame (ReadControls' key loop, just
+   after the flip), so a slow frame (Wub 143610: a ~100 ms frame as a robot came into view) no longer
+   counts as "no 3D": it used to present a 2D-only frame there, the 3D window black for one frame. */
 void qp_pump(void)
 {
 	DWORD now;
+	double ms;
 	if (in_pump) return;
 	in_pump = 1;
-	now = GetTickCount();
+	ms = qp_ms();
+	now = (DWORD)ms;
+	if (ms - pump_last_ms >= 10.0) { pump_spaced++; pump_last_ms = ms; }
 	if (!nv_up) nv_open();
 	pump_messages();
 	qp_input_poll();
-	if (nv_up && now - last_3d_flip > 120 && now - last_present >= 28) {
+	if (nv_up && now - last_3d_flip > 120 && pump_spaced >= 4 && now - last_present >= 28) {
+		if (now - last_3d_flip < 2000 && last_present < last_3d_flip)	/* the first 2D screen after 3D (a menu opening; should never be mid-flight) */
+			fprintf(stderr, "qpnv: frame %d: 2D-only screen %lu ms after the last 3D flip%s", nv_frame, (unsigned long)(now - last_3d_flip), "\n");
 		last_present = now;
 		qp_face_newframe();	/* no 3D this frame: the whole screen is 2D */
 		qp_overlay();
@@ -407,10 +425,11 @@ void qp_nv_frame(void)
 		fprintf(stderr, "qpnv: Esc: aborted at frame %d\n", nv_frame);
 		exit(2);	/* atexit: NvClose */
 	}
-	last_3d_flip = GetTickCount();
+	last_3d_flip = (DWORD)qp_ms(); pump_spaced = 0;
 	qp_face_flush();	/* the recorded frame: occlusion, then everything in Parallax's order */
 	qp_overlay();	/* cockpit, gauges, HUD over the 3D (qpover.c) */
 	nvd_flip();
+	last_3d_flip = (DWORD)qp_ms(); pump_spaced = 0; pump_last_ms = qp_ms();	/* the flip itself, after a slow flush / overlay */
 	lat_track(polled);
 	qp_nv_flips++;
 	if (nv_frame == nv_dump) {
