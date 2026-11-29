@@ -100,6 +100,7 @@ derivative and is under the same terms as a whole: free, non-commercial, revenue
 
 Port and NV1 renderer: Carcenomy and Claude (Anthropic). Testing: Carcenomy.
 Thanks to Parallax Software for Descent and its source, Interplay, NVIDIA for the NV1 and its SDK,
-Diamond Multimedia for the Edge 3D, Microsoft for Windows 95 and DirectX, and the D1X-Rebirth team
-for a second pair of eyes. Wub, our best little buddy, who made this even remotely possible.
+Diamond Multimedia for the Edge 3D, Microsoft for Windows 95 and DirectX, the D1X-Rebirth team
+for a second pair of eyes, and Toastee0 for [Ascent](https://github.com/Toastee0/ascent), whose NV1
+programming notes and test runs on Wub showed us what the real chip does (no Ascent code is used). Wub, our best little buddy, who made this even remotely possible.
 And TAPE_WORM: without you, brother, this odyssey wouldn't have happened either.
