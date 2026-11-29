@@ -1245,17 +1245,41 @@ static void obj_piece(const g3s_point *a, const g3s_point *b, const g3s_point *c
    emit() clips, splits for perspective and handles the near plane itself, so the face stays round at
    the screen edges (Parallax's clipper would cut it into a flat polygon). 1 = drawn here. */
 long qp_obj_curved_n;
+static int obj_curved(const tcopy *tc, g3s_point **pl, const g3s_uvl *uvl, const g3s_point *gp, const fix *light);
 int qp_obj_curved(grs_bitmap *bm, g3s_point **pl, const g3s_uvl *uvl, const g3s_point *gp, const fix *light)
+{
+	const tcopy *tc;
+	if (!qp_obj_on || qp_face_occ || !bm) return 0;
+	palette_check();
+	tc = tex_get((((unsigned)bm) >> 1 & 0x7fffffffu) | 1u, bm);
+	if (!tc) { qp_obj_refused++; return 0; }
+	return obj_curved(tc, pl, uvl, gp, light);
+}
+/* a flat-coloured polygon (a model's muzzle) drawn as a curved patch: a 4x4 texture of its palette
+   colour, unlit (Parallax draws flat model polygons in their colour as is) */
+int qp_obj_curved_flat(int color, g3s_point **pl, const g3s_point *gp)
+{
+	static tcopy *Flat[256];
+	static const g3s_uvl uv0[4];
+	static const fix l0[4];
+	tcopy *t;
+	if (!qp_obj_on || qp_face_occ || color < 0 || color > 255) return 0;
+	palette_check();
+	if (!(t = Flat[color])) {
+		t = Flat[color] = (tcopy *)qp_alloc(sizeof(tcopy));
+		memset(t->tex, color, 16);
+		t->tw = t->th = 4; t->sh = 2; t->alpha = 0; t->nolight = 1; t->key = 0x7f000000u | (unsigned)color;
+	}
+	return obj_curved(t, pl, uv0, gp, l0);
+}
+static int obj_curved(const tcopy *tc, g3s_point **pl, const g3s_uvl *uvl, const g3s_point *gp, const fix *light)
 {
 	static const int GI[5] = { 1, 3, 4, 5, 7 };
 	v3 cv[4];
 	double su, sv, lu, lv, t0;
 	int k;
-	if (!qp_obj_on || qp_face_occ || !bm) return 0;
 	t0 = nvd_rdtsc();
-	palette_check();
-	ObjF.t = tex_get((((unsigned)bm) >> 1 & 0x7fffffffu) | 1u, bm);
-	if (!ObjF.t) { qp_obj_refused++; return 0; }
+	ObjF.t = tc;
 	qp_face_canvas_clip();
 	memcpy(lclip, tri_clip, sizeof(lclip));
 	set_clip(lclip[0], lclip[1], lclip[2], lclip[3]);

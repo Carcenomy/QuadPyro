@@ -1,4 +1,19 @@
 # descent_sow.txt: what tools/py/sowbake.py changes in DESCENT.SOW (render only; gameplay reads none of it)
-#   round M [M ...]   closed prism rings of these models drawn round (`round *`: every model)
+#   round M          every closed prism ring of model M drawn round, with its end caps and muzzles
+#   round M:S,S      only the rings in submodels S
+# The model list and why: docs/sow-models.md
 
-round 43    # Pyro-GX: the gun barrels (closed 4-face rings; the engines need split-side support first)
+round 0:3,5 11:3,5 25:3,5    # triangular barrels, low (0, 11, 25 are the same robot)
+round 3                      # three round barrels
+round 5                      # two round barrels
+round 7:2,6                  # two triangular barrels (not the four small limb rings)
+round 10                     # diamond pod underneath
+round 14:2                   # one triangular barrel
+round 16                     # two pentagonal barrels
+round 18                     # two diamond barrels
+round 19 20                  # one pentagonal barrel
+round 30                     # hexagonal gun underneath
+round 32:2,4                 # two short triangular barrels
+round 38:5,8                 # final boss: two triangular barrels, high
+round 43                     # Pyro-GX: the gun barrels found so far (the rest need split-side support)
+round 62 68 69 71 72         # missiles: hexagonal bodies

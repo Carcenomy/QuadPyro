@@ -50,49 +50,59 @@ def add(a, b): return tuple(x + y for x, y in zip(a, b))
 def scl(a, k): return tuple(x * k for x in a)
 
 def closed_rings(pts, polys):
-    """[(axis, [poly indices])] for closed rings with one turn angle and no coplanar neighbours"""
+    """[(axis, [faces])]: closed rings of textured quads, each sharing an edge with the next, the two
+    shared edges of a face opposite and parallel (the ring's axis direction), one turn angle all round
+    (no face split in two). Any length: short barrels count (the shared edges give the axis)."""
     plist = [(p['kind'], p['idx']) for p in polys]
-    longq, out = [], []
+    def ekey(P, k): return frozenset((ps.key(P[k]), ps.key(P[(k + 1) % 4])))
+    quads = {}
     for pi, (kind, idx) in enumerate(plist):
         if kind != 't' or len(idx) != 4 or any(i not in pts for i in idx): continue
         P = [pts[i] for i in idx]
-        e = [sub(P[(k + 1) % 4], P[k]) for k in range(4)]
-        for a, b, c, d in ((0, 2, 1, 3), (1, 3, 0, 2)):
-            la, lb, lc, ld = mag(e[a]), mag(e[b]), mag(e[c]), mag(e[d])
-            if min(la, lb, lc, ld) < 1e-6 or abs(dot(unit(e[a]), unit(e[b]))) < 0.98 or min(la, lb) < 1.5 * max(lc, ld): continue
-            E1 = frozenset((ps.key(P[a]), ps.key(P[(a + 1) % 4])))
-            E2 = frozenset((ps.key(P[b]), ps.key(P[(b + 1) % 4])))
-            longq.append(dict(pi=pi, axis=unit(e[a]), edges=(E1, E2), long_pair=a))
-            break
-    by_edge = collections.defaultdict(list)
-    for j, q in enumerate(longq):
-        for E in q['edges']: by_edge[E].append(j)
+        if min(mag(sub(P[(k + 1) % 4], P[k])) for k in range(4)) < 1e-6: continue
+        quads[pi] = P
+    owners = collections.defaultdict(list)
+    for pi, P in quads.items():
+        for k in range(4): owners[ekey(P, k)].append(pi)
+    nodes = {}	# (pi, a): face pi with opposite edges a, a+2 both shared, parallel
+    for pi, P in quads.items():
+        for a in (0, 1):
+            b = a + 2
+            ea, eb = sub(P[a + 1], P[a]), sub(P[(b + 1) % 4], P[b])
+            if abs(dot(unit(ea), unit(eb))) < 0.98: continue
+            Ea, Eb = ekey(P, a), ekey(P, b)
+            if len(owners[Ea]) != 2 or len(owners[Eb]) != 2: continue
+            nodes[(pi, a)] = dict(pi=pi, axis=unit(ea), edges=(Ea, Eb), long_pair=a)
     nb = collections.defaultdict(set)
-    for js in by_edge.values():
-        for a in js:
-            for b in js:
-                if a != b and abs(dot(longq[a]['axis'], longq[b]['axis'])) > 0.98: nb[a].add(b)
-    seen = set()
-    for j in range(len(longq)):
+    by_edge = collections.defaultdict(list)
+    for n, q in nodes.items():
+        for E in q['edges']: by_edge[E].append(n)
+    for ns in by_edge.values():
+        for x in ns:
+            for y in ns:
+                if x[0] != y[0] and abs(dot(nodes[x]['axis'], nodes[y]['axis'])) > 0.98: nb[x].add(y)
+    out, seen, used = [], set(), set()
+    for j in sorted(nodes):
         if j in seen or not nb[j]: continue
         comp, st = [], [j]
         while st:
             x = st.pop()
             if x in seen: continue
             seen.add(x); comp.append(x); st.extend(nb[x])
-        if len(comp) < 3 or not all(len(nb[x]) == 2 for x in comp): continue
+        if len(comp) < 3 or len(comp) > 12 or not all(len(nb[x]) == 2 for x in comp): continue
+        if len(set(x[0] for x in comp)) != len(comp) or any(x[0] in used for x in comp): continue
         def normal(x):
-            P = [pts[i] for i in plist[longq[x]['pi']][1]]
+            P = quads[x[0]]
             return unit(cross(sub(P[1], P[0]), sub(P[2], P[0])))
-        turns = set(round(math.degrees(math.acos(max(-1, min(1, dot(normal(a), normal(b))))))) for a in comp for b in nb[a])
-        if len(turns) != 1 or min(turns) < 5: continue	# one angle, no face split in two
-        ax = longq[comp[0]]['axis']
-        axis = unit(tuple(sum(c) for c in zip(*[scl(longq[x]['axis'], 1 if dot(longq[x]['axis'], ax) > 0 else -1) for x in comp])))
-        out.append((axis, [longq[x] for x in comp]))
+        turns = [math.degrees(math.acos(max(-1, min(1, dot(normal(a), normal(b)))))) for a in comp for b in nb[a]]
+        if max(turns) - min(turns) > 12 or min(turns) < 5: continue	# one angle, no face split in two
+        ax = nodes[comp[0]]['axis']
+        axis = unit(tuple(sum(c) for c in zip(*[scl(nodes[x]['axis'], 1 if dot(nodes[x]['axis'], ax) > 0 else -1) for x in comp])))
+        used |= set(x[0] for x in comp)
+        out.append((axis, [nodes[x] for x in comp]))
     return out
 
-def round_ring(pts, polys, axis, faces):
-    """records for one ring: {poly offset: (grid points 1 3 4 5 7, corner normals)}"""
+def ring_frame(pts, polys, axis, faces):
     verts = {ps.key(pts[i]): pts[i] for f in faces for i in polys[f['pi']]['idx']}
     cen = scl(tuple(sum(c) for c in zip(*verts.values())), 1.0 / len(verts))
     def foot(p): return add(cen, scl(axis, dot(sub(p, cen), axis)))	# nearest point on the axis
@@ -100,6 +110,11 @@ def round_ring(pts, polys, axis, faces):
     def onto(p, r):	# p moved out along its radial direction to distance r from the axis
         f = foot(p); d = sub(p, f)
         return add(f, scl(unit(d), r)) if mag(d) > 1e-9 else p
+    return cen, foot, radial, onto
+
+def round_ring(pts, polys, axis, faces):
+    """records for one ring's faces: {poly offset: [patch]}, a patch = (corners, grid points 1 3 4 5 7, corner normals or None)"""
+    cen, foot, radial, onto = ring_frame(pts, polys, axis, faces)
     recs = {}
     for f in faces:
         poly = polys[f['pi']]
@@ -107,7 +122,7 @@ def round_ring(pts, polys, axis, faces):
         R = [mag(radial(c)) for c in C]
         def mid(a, b): return scl(add(C[a], C[b]), 0.5)
         # grid: M3 = (c0,c1), M5 = (c3,c2), M1 = (c0,c3), M7 = (c1,c2), M4 centre
-        long_01 = f['long_pair'] in (0, 2)	# long edges 0-1 and 2-3: the arc runs across 0-3 and 1-2
+        long_01 = f['long_pair'] in (0, 2)	# shared edges 0-1 and 2-3: the arc runs across 0-3 and 1-2
         M = {}
         if long_01:
             M[3], M[5] = mid(0, 1), mid(3, 2)
@@ -122,7 +137,59 @@ def round_ring(pts, polys, axis, faces):
         n0 = unit(cross(sub(C[1], C[0]), sub(C[2], C[0])))
         if dot(n0, scl(add(add(N[0], N[1]), add(N[2], N[3])), 0.25)) < 0:
             N = [scl(n, -1) for n in N]
-        recs[poly['off']] = ([M[1], M[3], M[4], M[5], M[7]], N)
+        recs[poly['off']] = [((0, 1, 2, 3), [M[1], M[3], M[4], M[5], M[7]], N)]
+    return recs
+
+def disc_patches(C, foot, radial, onto):
+    """a flat convex n-gon (3..6 corners, polygon order) drawn with its edges bowed onto the circle round
+    the ring's axis (each edge's midpoint at its corners' mean distance from the axis, as the ring's own
+    end edges are, so the seams agree): one patch for 3 or 4 corners, two for 5 or 6 (split along the
+    straight diagonal 0-3). [(corner indices, grid points 1 3 4 5 7, None)]"""
+    n = len(C)
+    R = [mag(radial(c)) for c in C]
+    def bow(i, j): return onto(scl(add(C[i], C[j]), 0.5), (R[i] + R[j]) / 2)
+    def straight(i, j): return scl(add(C[i], C[j]), 0.5)
+    def patch(c, e):	# corners c (4 indices); e: edge points for c0-c1, c1-c2, c3-c2, c0-c3
+        P = [C[i] for i in c]
+        M1, M3, M5, M7 = e[3], e[0], e[2], e[1]
+        M4 = sub(scl(add(add(M1, M3), add(M5, M7)), 0.5), scl(add(add(P[0], P[1]), add(P[2], P[3])), 0.25))
+        return (tuple(c), [M1, M3, M4, M5, M7], None)
+    if n == 3: return [patch((0, 1, 2, 2), [bow(0, 1), bow(1, 2), C[2], bow(2, 0)])]
+    if n == 4: return [patch((0, 1, 2, 3), [bow(0, 1), bow(1, 2), bow(2, 3), bow(3, 0)])]
+    if n == 5: return [patch((0, 1, 2, 3), [bow(0, 1), bow(1, 2), bow(2, 3), straight(0, 3)]),
+                       patch((3, 4, 0, 0), [bow(3, 4), bow(4, 0), C[0], straight(3, 0)])]
+    if n == 6: return [patch((0, 1, 2, 3), [bow(0, 1), bow(1, 2), bow(2, 3), straight(0, 3)]),
+                       patch((3, 4, 5, 0), [bow(3, 4), bow(4, 5), bow(5, 0), straight(3, 0)])]
+    return None
+
+def ring_ends(pts, polys, axis, faces, ring_pis):
+    """the ring's end caps (polygons on an end's corners) and muzzles (smaller polygons facing along the
+    axis, centred on it, at an end), each as disc patches: {poly offset: [patch]}"""
+    cen, foot, radial, onto = ring_frame(pts, polys, axis, faces)
+    ends = [set(), set()]
+    span = [dot(sub(pts[i], cen), axis) for f in faces for i in polys[f['pi']]['idx']]
+    lo, hi = min(span), max(span)
+    for f in faces:
+        for i in polys[f['pi']]['idx']:
+            t = dot(sub(pts[i], cen), axis)
+            ends[0 if t < (lo + hi) / 2 else 1].add(ps.key(pts[i]))
+    rmax = max(mag(radial(pts[i])) for f in faces for i in polys[f['pi']]['idx'])
+    recs = {}
+    for pi, poly in enumerate(polys):
+        if pi in ring_pis or not 3 <= len(poly['idx']) <= 6 or any(i not in pts for i in poly['idx']): continue
+        C = [pts[i] for i in poly['idx']]
+        keys = set(ps.key(c) for c in C)
+        cap = any(keys <= e for e in ends) and len(keys) == len(C)
+        muzzle = False
+        if not cap:
+            nrm = unit(cross(sub(C[1], C[0]), sub(C[2], C[0])))
+            cc = scl(tuple(sum(x) for x in zip(*C)), 1.0 / len(C))
+            t = dot(sub(cc, cen), axis)
+            near_end = min(abs(t - lo), abs(t - hi)) < 0.08 * (hi - lo) + 0.02
+            muzzle = abs(dot(nrm, axis)) > 0.97 and mag(radial(cc)) < 0.25 * rmax and near_end and all(mag(radial(c)) < rmax for c in C)
+        if not (cap or muzzle): continue
+        P = disc_patches(C, foot, radial, onto)
+        if P: recs[poly['off']] = P
     return recs
 
 def fixv(v): return struct.pack('<3i', *[int(round(x * 65536.0)) for x in v])
@@ -132,29 +199,40 @@ def main():
     cfg = sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'descent_sow.txt')
     out = sys.argv[3] if len(sys.argv) > 3 else 'DESCENT.SOW'
     models, robot_models, ship = ps.tables(open(pig, 'rb').read())
-    want = set()
+    want = {}	# model -> set of submodels, or None for all
     for line in open(cfg, encoding='utf-8'):
         w = line.split('#')[0].split()
         if not w: continue
         if w[0] == 'round':
             for a in w[1:]:
-                want |= set(range(len(models))) if a == '*' else {int(a)}
+                m, _, subs = a.partition(':')
+                for mi in (range(len(models)) if m == '*' else [int(m)]):
+                    if subs: want[mi] = (want.get(mi) or set()) | set(int(x) for x in subs.split(','))
+                    else: want[mi] = None
         else: raise SystemExit('descent_sow.txt: unknown command %r' % w[0])
-    blob = [b'SOW1', struct.pack('<I', len(models))]
+    blob = [b'SOW2', struct.pack('<I', len(models))]
     total = 0
     for mi, mo in enumerate(models):
         recs = {}
         if mi in want:
+            nring = ncap = 0
             for k in range(mo['n_models']):
+                if want[mi] is not None and k not in want[mi]: continue
                 pts, polys = {}, []
                 walk(mo['data'], mo['ptrs'][k], pts, polys)
-                for axis, faces in closed_rings(pts, polys):
-                    recs.update(round_ring(pts, polys, axis, faces))
-            print('model %d: %d faces rounded' % (mi, len(recs)))
+                rings = closed_rings(pts, polys)
+                ring_pis = set(f['pi'] for _, faces in rings for f in faces)
+                for axis, faces in rings:
+                    recs.update(round_ring(pts, polys, axis, faces)); nring += 1
+                    for off, P in ring_ends(pts, polys, axis, faces, ring_pis).items():
+                        if off not in recs: recs[off] = P; ncap += 1
+            print('model %d: %d rings, %d ends (caps and muzzles), %d records' % (mi, nring, ncap, len(recs)))
         blob.append(struct.pack('<II', mo['size'], len(recs)))
         for off in sorted(recs):
-            M, N = recs[off]
-            blob.append(struct.pack('<IHH', off, 3, 0) + b''.join(fixv(v) for v in M) + b''.join(fixv(n) for n in N))
+            P = recs[off]
+            blob.append(struct.pack('<IHH', off, 1 | (2 if P[0][2] else 0), len(P)))
+            for corners, M, N in P:
+                blob.append(struct.pack('<4B', *corners) + b''.join(fixv(v) for v in M) + b''.join(fixv(n) for n in (N or [(0, 0, 0)] * 4)))
         total += len(recs)
     open(out, 'wb').write(b''.join(blob))
     print('%s: %d models, %d records' % (out, len(models), total))
