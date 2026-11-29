@@ -15,5 +15,5 @@ round 19 20                  # one pentagonal barrel
 round 30                     # hexagonal gun underneath
 round 32:2,4                 # two short triangular barrels
 round 38:5,8                 # final boss: two triangular barrels, high
-round 43                     # Pyro-GX: the gun barrels found so far (the rest need split-side support)
+# round 43   # Pyro-GX: off until split sides work (its right outer barrel has one side cut in two; rounding 3 of 4 looked lopsided)
 round 62 68 69 71 72         # missiles: hexagonal bodies

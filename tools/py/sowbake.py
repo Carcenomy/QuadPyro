@@ -49,18 +49,30 @@ sub, dot, mag, unit, cross = ps.sub, ps.dot, ps.mag, ps.unit, ps.cross
 def add(a, b): return tuple(x + y for x, y in zip(a, b))
 def scl(a, k): return tuple(x * k for x in a)
 
+def corner_positions(pts, idx):
+    """positions in a polygon's point list of its distinct corners (a repeated point dropped)"""
+    def same(a, b): return mag(sub(pts[idx[a]], pts[idx[b]])) < 0.03	# Parallax's near-copies sit ~0.016 apart
+    out = []
+    for k in range(len(idx)):
+        if out and same(out[-1], k): continue
+        out.append(k)
+    while len(out) > 1 and same(out[-1], out[0]): out.pop()
+    return out
+
 def closed_rings(pts, polys):
     """[(axis, [faces])]: closed rings of textured quads, each sharing an edge with the next, the two
     shared edges of a face opposite and parallel (the ring's axis direction), one turn angle all round
     (no face split in two). Any length: short barrels count (the shared edges give the axis)."""
     plist = [(p['kind'], p['idx']) for p in polys]
     def ekey(P, k): return frozenset((ps.key(P[k]), ps.key(P[(k + 1) % 4])))
-    quads = {}
+    quads, qpos = {}, {}
     for pi, (kind, idx) in enumerate(plist):
-        if kind != 't' or len(idx) != 4 or any(i not in pts for i in idx): continue
-        P = [pts[i] for i in idx]
+        if kind != 't' or any(i not in pts for i in idx): continue
+        pos = corner_positions(pts, idx)	# Parallax sometimes repeats a corner (a 5-point quad)
+        if len(pos) != 4: continue
+        P = [pts[idx[k]] for k in pos]
         if min(mag(sub(P[(k + 1) % 4], P[k])) for k in range(4)) < 1e-6: continue
-        quads[pi] = P
+        quads[pi], qpos[pi] = P, pos
     owners = collections.defaultdict(list)
     for pi, P in quads.items():
         for k in range(4): owners[ekey(P, k)].append(pi)
@@ -72,7 +84,7 @@ def closed_rings(pts, polys):
             if abs(dot(unit(ea), unit(eb))) < 0.98: continue
             Ea, Eb = ekey(P, a), ekey(P, b)
             if len(owners[Ea]) != 2 or len(owners[Eb]) != 2: continue
-            nodes[(pi, a)] = dict(pi=pi, axis=unit(ea), edges=(Ea, Eb), long_pair=a)
+            nodes[(pi, a)] = dict(pi=pi, axis=unit(ea), edges=(Ea, Eb), long_pair=a, pos=qpos[pi])
     nb = collections.defaultdict(set)
     by_edge = collections.defaultdict(list)
     for n, q in nodes.items():
@@ -118,7 +130,7 @@ def round_ring(pts, polys, axis, faces):
     recs = {}
     for f in faces:
         poly = polys[f['pi']]
-        C = [pts[i] for i in poly['idx']]
+        C = [pts[poly['idx'][k]] for k in f['pos']]
         R = [mag(radial(c)) for c in C]
         def mid(a, b): return scl(add(C[a], C[b]), 0.5)
         # grid: M3 = (c0,c1), M5 = (c3,c2), M1 = (c0,c3), M7 = (c1,c2), M4 centre
@@ -137,7 +149,7 @@ def round_ring(pts, polys, axis, faces):
         n0 = unit(cross(sub(C[1], C[0]), sub(C[2], C[0])))
         if dot(n0, scl(add(add(N[0], N[1]), add(N[2], N[3])), 0.25)) < 0:
             N = [scl(n, -1) for n in N]
-        recs[poly['off']] = [((0, 1, 2, 3), [M[1], M[3], M[4], M[5], M[7]], N)]
+        recs[poly['off']] = [(tuple(f['pos']), [M[1], M[3], M[4], M[5], M[7]], N)]
     return recs
 
 def disc_patches(C, foot, radial, onto):
@@ -176,8 +188,10 @@ def ring_ends(pts, polys, axis, faces, ring_pis):
     rmax = max(mag(radial(pts[i])) for f in faces for i in polys[f['pi']]['idx'])
     recs = {}
     for pi, poly in enumerate(polys):
-        if pi in ring_pis or not 3 <= len(poly['idx']) <= 6 or any(i not in pts for i in poly['idx']): continue
-        C = [pts[i] for i in poly['idx']]
+        if pi in ring_pis or any(i not in pts for i in poly['idx']): continue
+        pos = corner_positions(pts, poly['idx'])
+        if not 3 <= len(pos) <= 6: continue
+        C = [pts[poly['idx'][k]] for k in pos]
         keys = set(ps.key(c) for c in C)
         cap = any(keys <= e for e in ends) and len(keys) == len(C)
         muzzle = False
@@ -189,7 +203,7 @@ def ring_ends(pts, polys, axis, faces, ring_pis):
             muzzle = abs(dot(nrm, axis)) > 0.97 and mag(radial(cc)) < 0.25 * rmax and near_end and all(mag(radial(c)) < rmax for c in C)
         if not (cap or muzzle): continue
         P = disc_patches(C, foot, radial, onto)
-        if P: recs[poly['off']] = P
+        if P: recs[poly['off']] = [(tuple(pos[c] for c in cs), M, N) for cs, M, N in P]
     return recs
 
 def closed_cones(pts, polys, skip):

@@ -44,6 +44,7 @@ void qp_overlay(void);	/* qpover.c */
 extern int qp_over_on, qp_over_nosend, qp_over_opaque, qp_spr_off, qp_obj_on;
 void qp_face_set_level_slack(double f);
 extern int qp_face_curves, qp_obj_fast, qp_face_fastgrid, qp_face_prof, qp_interp_c, qp_over_flashwin, qp_sow_on;
+extern int qp_model_flat_px, qp_model_small;
 void qp_face_set_curve_deg(double d);
 void qp_face_set_trim_tex(double n);
 void qp_face_set_depth_ratio(double r);
@@ -135,7 +136,10 @@ static void nv_open(void)
 	if ((t = FindArg("-nvcurvedeg")) != 0 && Args[t + 1]) qp_face_set_curve_deg(atof(Args[t + 1]));
 	if ((t = FindArg("-nvshot")) != 0 && Args[t + 1]) shot_parse(Args[t + 1]);
 	if (FindArg("-nvexpandtime")) nvd_expand_time = 1;
-	if (FindArg("-nvoldloops")) nvd_old_loops = 1;	/* the old texel loop (timing the new one) */
+	nvd_old_loops = 1;	/* 163134 on Wub: the row loop was slower (expand 23.3 ms vs 17.8): the old loop again */
+	if (FindArg("-nvnewloops")) nvd_old_loops = 0;	/* the row loop (stream_uv), for timing */
+	if ((t = FindArg("-nvmodelflat")) != 0) qp_model_flat_px = Args[t + 1] && Args[t + 1][0] != '-' ? (!strcmp(Args[t + 1], "all") ? 1 << 30 : atoi(Args[t + 1])) : 24;
+	if ((t = FindArg("-nvmodelsmall")) != 0) { qp_model_small = Args[t + 1] && Args[t + 1][0] != '-' ? atoi(Args[t + 1]) : 16; if (qp_model_small != 8 && qp_model_small != 16 && qp_model_small != 32) qp_model_small = 16; }
 	if (FindArg("-nvlooptest")) nvd_loop_test = 1;	/* SIM: new texel loop checked against the old, every patch */	/* time the texel loops into RAM first (CPU share of streaming) */
 	if (FindArg("-nvflat")) qp_face_on = 0;	/* faces through Parallax's clipper as flat fans (stage 1) */
 	if (FindArg("-nvnosubmit")) qp_face_nosubmit = 1;

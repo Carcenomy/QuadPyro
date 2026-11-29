@@ -117,6 +117,74 @@ static g3s_point *point_list[MAX_POINTS_PER_POLY];
 static vms_angvec zero_angles;
 static g3s_point rod_top_p, rod_bot_p;
 
+/* ---- model texture switches (render only, NV1 up only; A/B tests of texel cost against looks) ----
+   -nvmodelflat N    a model whose on-screen radius is under N px (default 24; "all": every model)
+                     has its panels in its texture's average colour, lit as Parallax lights them
+   -nvmodelsmall N   model textures cut to N x N (default 16; box-averaged colours)
+   Glowing panels (robot eyes, thrusters) and see-through textures keep their own texture. */
+int qp_model_flat_px = -1, qp_model_small;
+long qp_model_flat_polys, qp_model_small_polys;
+static int model_flat_now;	/* this model is drawn flat */
+grs_bitmap *rle_expand_texture(grs_bitmap *bm);
+int gr_find_closest_color(int r, int g, int b);
+#define SUBN 256
+static struct { grs_bitmap *src; grs_bitmap *bm; int size; } Sub[SUBN];
+/* bm cut to size x size (size 4: one flat colour), cached; NULL = keep bm */
+static grs_bitmap *model_sub(grs_bitmap *bm, int size)
+{
+	unsigned h = (((unsigned)bm >> 4) * 2654435761u ^ (unsigned)size) >> 24;
+	int k, x, y, bx, by, w, hh;
+	grs_bitmap *src = bm, *nb;
+	for (k = 0; k < 16; k++) {
+		int j = (h + k) & (SUBN - 1);
+		if (Sub[j].src == bm && Sub[j].size == size) return Sub[j].bm;
+		if (!Sub[j].src) { h = j; break; }
+	}
+	if (k == 16) return NULL;	/* table full: keep the texture */
+	Sub[h].src = bm; Sub[h].size = size; Sub[h].bm = NULL;
+	if (bm->bm_flags & BM_FLAG_TRANSPARENT) return NULL;
+	if (bm->bm_flags & BM_FLAG_RLE) src = rle_expand_texture(bm);
+	w = src->bm_w; hh = src->bm_h;
+	if (!src->bm_data || w < 4 || hh < 4 || (w <= size && hh <= size && size != 4)) return NULL;
+	nb = (grs_bitmap *)calloc(1, sizeof(grs_bitmap));
+	if (!nb) return NULL;
+	*nb = *src;
+	nb->bm_w = nb->bm_h = (short)size; nb->bm_rowsize = (short)size;
+	nb->bm_flags = (unsigned char)(src->bm_flags & ~BM_FLAG_RLE);
+	nb->bm_data = (unsigned char *)malloc(size * size);
+	if (!nb->bm_data) { free(nb); return NULL; }
+	for (by = 0; by < size; by++)
+		for (bx = 0; bx < size; bx++) {	/* size 4 (flat): every block is the whole texture */
+			int x0 = size == 4 ? 0 : bx * w / size, x1 = size == 4 ? w : (bx + 1) * w / size;
+			int y0 = size == 4 ? 0 : by * hh / size, y1 = size == 4 ? hh : (by + 1) * hh / size;
+			long r = 0, g = 0, b = 0, n = 0;
+			for (y = y0; y < y1; y++)
+				for (x = x0; x < x1; x++) {
+					int c = src->bm_data[y * src->bm_rowsize + x];
+					r += gr_palette[c * 3]; g += gr_palette[c * 3 + 1]; b += gr_palette[c * 3 + 2]; n++;
+				}
+			nb->bm_data[by * size + bx] = (unsigned char)(n ? gr_find_closest_color((int)(r / n), (int)(g / n), (int)(b / n)) : 0);
+		}
+	Sub[h].bm = nb;
+	return nb;
+}
+/* the model's radius on screen in pixels (its origin in view space; 0 = at or behind the eye) */
+static int model_screen_px(const unsigned char *model)
+{
+	int m;
+	g3s_point o, e;
+	vms_vector zero = { 0, 0, 0 };
+	for (m = 0; m < N_polygon_models && m < MAX_POLYGON_MODELS; m++)
+		if (Polygon_models[m].model_data == model) break;
+	if (m >= N_polygon_models || m >= MAX_POLYGON_MODELS) return 1 << 20;
+	g3_rotate_point(&o, &zero);
+	if (o.z <= F1_0 / 4) return 1 << 20;
+	e = o; e.x += Polygon_models[m].rad; e.p3_flags = 0; o.p3_flags = 0;
+	g3_project_point(&o); g3_project_point(&e);
+	if ((o.p3_flags | e.p3_flags) & PF_OVERFLOW) return 1 << 20;
+	return (int)(labs((long)(e.p3_sx - o.p3_sx)) >> 16);
+}
+
 /* a DESCENT.SOW record's patches: bm (textured, uvl and light l per point; corner normals give each
    corner its own light) or the flat colour. 1 = drawn (all patches; the first refusal means none were). */
 static fix poly_light(vms_vector *n, fix model_light_);
@@ -196,6 +264,10 @@ static void run(unsigned char *p, int depth)
 				grs_bitmap *bm = bitmap_ptr[W(p, 28)];
 				fix l;
 				int used_glow = glow_num >= 0;
+				if (!used_glow && (model_flat_now || qp_model_small) && qp_nv_is_up()) {	/* -nvmodelflat / -nvmodelsmall */
+					grs_bitmap *sb = model_sub(bm, model_flat_now ? 4 : qp_model_small);
+					if (sb) { bm = sb; if (model_flat_now) qp_model_flat_polys++; else qp_model_small_polys++; }
+				}
 				if (glow_num >= 0) {
 					l = glow_values[glow_num];
 					glow_num = -1;
@@ -262,6 +334,7 @@ bool g3_draw_polygon_model(void *model_ptr, grs_bitmap **model_bitmaps, vms_angv
 	glow_values = glow;
 	glow_num = -1;
 	qp_interp_model = (const unsigned char *)model_ptr;
+	model_flat_now = qp_model_flat_px >= 0 && qp_nv_is_up() && model_screen_px((const unsigned char *)model_ptr) < qp_model_flat_px;
 	run((unsigned char *)model_ptr, 0);
 	qp_interp_poly = NULL;
 	qp_interp_models++;
