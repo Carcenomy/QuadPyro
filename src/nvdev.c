@@ -72,9 +72,6 @@ static void bbox_fill(const float (*p)[2], int n)
    Built in both exes: the NV1 streams it into the FIFO window, the simulator (seq 1) into RAM, so
    -nvlooptest can check it texel for texel against the old loop. -nvoldloops: the old loop on the NV1. */
 int nvd_old_loops, nvd_loop_test;
-int nvd_obj_cache;	/* -nvobjcache (see hw_patch) */
-unsigned long nvd_obj_skipped;
-static unsigned long nvd_last_obj;
 long nvd_rows_fixed_light, nvd_rows_light_varies, nvd_rows_along, nvd_rows_down, nvd_loop_mismatch;
 static int g_dry;
 #ifdef QP_NV1
@@ -358,7 +355,7 @@ static void triple_teardown(void)
 	if (!t_made) return;
 	if (timer_up) NVLIB_ReadTimer();
 	nv_wait(s, 2 * 4);
-	s->control.object = T_VSW0; nvd_last_obj = 0;
+	s->control.object = T_VSW0;
 	s->videoSwitch.SetVideoInput[2] = NV_NULL_OBJECT;
 	while (t_made > 0) {	/* reverse creation order, fenced like NVLIB's own teardown needs */
 		if (timer_up) NVLIB_ReadTimer();
@@ -390,23 +387,23 @@ static int triple_init(HWND hwnd)
 	/* wire: object -> cord -> stencil(in 0; in 1 = the shared clip rectangle) -> cord -> ITV(2) */
 	for (i = 0; i < T_NCHAIN; i++) {
 		nv_wait(s, 9 * 4);
-		s->control.object = t_obj[i]; nvd_last_obj = 0;
+		s->control.object = t_obj[i];
 		s->renderSolidRectangle.SetImageOutput = t_pco[i];	/* 0x200 in every render class */
 		if (cls[i] == NV_RENDER_TEXTURE_BILINEAR) s->renderTextureBilinear.SetColorFormat = fmt_alpha[i] ? ARGB1555 : RGB555;
 		else if (cls[i] == NV_RENDER_TEXTURE_QUADRATIC) s->renderTextureQuadratic.SetColorFormat = fmt_alpha[i] ? ARGB1555 : RGB555;
 		else if (cls[i] == NV_RENDER_SOLID_RECTANGLE) s->renderSolidRectangle.SetColorFormat = RGB555;
 		else s->renderSolidTriangle.SetColorFormat = RGB555;
-		s->control.object = t_st[i]; nvd_last_obj = 0;
+		s->control.object = t_st[i];
 		s->imageStencil.SetImageOutput = t_pcs[i];
 		s->imageStencil.SetImageInput[0] = t_pco[i];
 		s->imageStencil.SetImageInput[1] = NVNAME(NV_PATCHCORD_IMAGE, 0);	/* NVLIB_IBLACK(0)'s cord */
-		s->control.object = T_ITV2; nvd_last_obj = 0;
+		s->control.object = T_ITV2;
 		s->imageToVideo.SetImageInput[i] = t_pcs[i];
 	}
 	nv_wait(s, 6 * 4);
-	s->control.object = T_ITV2; nvd_last_obj = 0;
+	s->control.object = T_ITV2;
 	s->imageToVideo.SetVideoOutput = T_PCV4;
-	s->control.object = T_VSW0; nvd_last_obj = 0;
+	s->control.object = T_VSW0;
 	s->videoSwitch.SetVideoInput[2] = T_PCV4;
 	s->videoSwitch.SetSwitchNotifyCtxDma[2] = T_CDTM253;
 	if (timer_up) NVLIB_ReadTimer();	/* fence: let the card take the patch before it is used */
@@ -434,9 +431,9 @@ static void triple_flip(void)
 	}
 	nv_wait(s, 4 * 4);
 	BufferSwitched.status = NV_STATUS_IN_PROGRESS;
-	s->control.object = T_VSW0; nvd_last_obj = 0;
+	s->control.object = T_VSW0;
 	s->videoSwitch.SetSwitchNotify[vis] = NV_NOTIFY_WONT_SLEEP;
-	s->control.object = T_CO0; nvd_last_obj = 0;
+	s->control.object = T_CO0;
 	s->contextOrdinal.SetOrdinal = (U032)dbuf;
 	pend = dbuf;
 	dbuf = 3 - vis - pend;	/* the one neither shown nor waiting */
@@ -452,9 +449,9 @@ static void triple_restore(void)
 	if (vis == 2) {
 		nv_wait(s, 4 * 4);
 		BufferSwitched.status = NV_STATUS_IN_PROGRESS;
-		s->control.object = T_VSW0; nvd_last_obj = 0;
+		s->control.object = T_VSW0;
 		s->videoSwitch.SetSwitchNotify[2] = NV_NOTIFY_WONT_SLEEP;
-		s->control.object = T_CO0; nvd_last_obj = 0;
+		s->control.object = T_CO0;
 		s->contextOrdinal.SetOrdinal = 0;
 		t0 = GetTickCount();
 		while (BufferSwitched.status == NV_STATUS_IN_PROGRESS && GetTickCount() - t0 < 200) ;
@@ -469,7 +466,7 @@ static void hw_rect3(int x0, int y0, int x1, int y1, unsigned rgb555)
 {
 	volatile NvSubchannel *s = &nvio.channel->subchannel[0];
 	nv_wait(s, 4 * 4);
-	s->control.object = o_rect[dbuf]; nvd_last_obj = 0;
+	s->control.object = o_rect[dbuf];
 	s->renderSolidRectangle.Color = rgb555;
 	s->renderSolidRectangle.Rectangle[0].y_x = ((U032)(y0 & 0xffff) << 16) | (U032)(x0 & 0xffff);
 	s->renderSolidRectangle.Rectangle[0].height_width = ((U032)((y1 - y0) & 0xffff) << 16) | (U032)((x1 - x0) & 0xffff);
@@ -479,7 +476,7 @@ static void hw_tri3(const int *x, const int *y, unsigned rgb555)
 {
 	volatile NvSubchannel *s = &nvio.channel->subchannel[0];
 	nv_wait(s, 5 * 4);
-	s->control.object = o_tri[dbuf]; nvd_last_obj = 0;
+	s->control.object = o_tri[dbuf];
 	s->renderSolidTriangle.Color = rgb555;
 	s->renderSolidTriangle.Triangle.y0_x0 = ((U032)(y[0] & 0xffff) << 16) | (U032)(x[0] & 0xffff);
 	s->renderSolidTriangle.Triangle.y1_x1 = ((U032)(y[1] & 0xffff) << 16) | (U032)(x[1] & 0xffff);
@@ -672,9 +669,6 @@ static U032 pt16(float x, float y)
 	return ((U032)(iy & 0xFFFF) << 16) | (U032)(ix & 0xFFFF);
 }
 
-/* -nvobjcache: a patch skips selecting its object when the subchannel already has it (NVLIB selects on
-   every draw; PROGGUID: ~0.4 us a select from the chip's cache, a ~4 us driver interrupt otherwise).
-   Every other select here, and each flip (NVLIB's own selects), forget the last one. */
 static void hw_patch(const nvtexref *t, const float (*p)[2], int npts, int alpha)
 {
 	volatile NvSubchannel *subch = &nvio.channel->subchannel[0];
@@ -691,7 +685,7 @@ static void hw_patch(const nvtexref *t, const float (*p)[2], int npts, int alpha
 	wait_switch();
 	if (npts == 9) {
 		nv_wait(subch, 11 * 4);
-		{ unsigned long o = (alpha ? o_qtma : o_qtm)[cur_buf()]; if (!nvd_obj_cache || o != nvd_last_obj) { subch->control.object = o; nvd_last_obj = o; } else nvd_obj_skipped++; }
+		subch->control.object = (alpha ? o_qtma : o_qtm)[cur_buf()];
 		subch->renderTextureQuadratic.SubdivideIn = ((U032)code_of(t->w) << 4) | (U032)code_of(t->h) | NV_QTM_NO_GAP_FILLING;
 		if (in12d4) {
 			volatile V032 *cp = &subch->renderTextureQuadratic.ControlPointOut12d4.y0_x0;
@@ -703,7 +697,7 @@ static void hw_patch(const nvtexref *t, const float (*p)[2], int npts, int alpha
 		nv_texels(subch, subch->renderTextureQuadratic.Color, t);
 	} else {
 		nv_wait(subch, 6 * 4);
-		{ unsigned long o = (alpha ? o_btma : o_btm)[cur_buf()]; if (!nvd_obj_cache || o != nvd_last_obj) { subch->control.object = o; nvd_last_obj = o; } else nvd_obj_skipped++; }
+		subch->control.object = (alpha ? o_btma : o_btm)[cur_buf()];
 		subch->renderTextureBilinear.SubdivideIn = ((U032)code_of(t->w) << 4) | (U032)code_of(t->h) | NV_BTM_NO_GAP_FILLING;
 		if (in12d4) {
 			volatile V032 *cp = &subch->renderTextureBilinear.ControlPointOut12d4.y0_x0;
@@ -724,7 +718,7 @@ static void hw_clip_set(int x, int y, int w, int h)
 	subch = &nvio.channel->subchannel[0];
 	wait_switch();
 	nv_wait(subch, 3 * 4);
-	subch->control.object = OBJ_IBLACK0; nvd_last_obj = 0;
+	subch->control.object = OBJ_IBLACK0;
 	subch->imageBlackRectangle.SetRectangle.y_x = ((U032)(y & 0xffff) << 16) | (U032)(x & 0xffff);
 	subch->imageBlackRectangle.SetRectangle.height_width = ((U032)(h & 0xffff) << 16) | (U032)(w & 0xffff);
 	hw_clip[0] = x; hw_clip[1] = y; hw_clip[2] = w; hw_clip[3] = h;
@@ -1080,7 +1074,6 @@ void nvd_flip(void)
 	if (use_hw) {
 		if (nbuf == 3) { triple_flip(); nvd_flip_seq++; return; }
 		wait_switch();
-		nvd_last_obj = 0;
 		NVLIB_FlipDBPipe(FALSE);	/* don't spin here: the next frame's CPU work runs while the flip is pending */
 		nvd_flip_seq++;
 		return;

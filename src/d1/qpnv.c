@@ -139,7 +139,6 @@ static void nv_open(void)
 	if ((t = FindArg("-nvcurvedeg")) != 0 && Args[t + 1]) qp_face_set_curve_deg(atof(Args[t + 1]));
 	if ((t = FindArg("-nvshot")) != 0 && Args[t + 1]) shot_parse(Args[t + 1]);
 	if (FindArg("-nvexpandtime")) nvd_expand_time = 1;
-	if (FindArg("-nvobjcache")) { extern int nvd_obj_cache; nvd_obj_cache = 1; }	/* skip re-selecting the same patch object */
 	nvd_old_loops = 1;	/* 163134 on Wub: the row loop was slower (expand 23.3 ms vs 17.8): the old loop again */
 	if (FindArg("-nvnewloops")) nvd_old_loops = 0;	/* the row loop (stream_uv), for timing */
 	if ((t = FindArg("-nvmodelflat")) != 0) qp_model_flat_px = Args[t + 1] && Args[t + 1][0] != '-' ? (!strcmp(Args[t + 1], "all") ? 1 << 30 : atoi(Args[t + 1])) : 24;
