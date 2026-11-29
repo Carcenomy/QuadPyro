@@ -54,3 +54,13 @@ Cost check: the SOW on and off (-nvnosow) on the same demo.
 | 44 | low-res Pyro | leave |
 | 45 | mid-res Pyro | leave |
 | 46-77 | laser shots and missiles | curve freely, smooth |
+
+## First viewer pass (build 165511, user, 2026-11-29)
+
+- 0: great. 7: great. 38 (end boss) cannons: great. Missiles: great.
+- 3: drop the cones on its pointy feet (don't match the body).
+- 5: give it black muzzles too.
+- 10: the cannon-front texture (8-barrel rotary) is skewed; the lower two barrels each side clip off. 30 does the same texture better (slightly crushed vertically): use 30 as the reference for 10.
+- 22, 36: not rounded yet.
+- 43 Pyro: cones on the wing missiles only right from the front. (Pyro taken out of the SOW in 171251 until split sides work.)
+- 70, 77 Mega Missile: missed so far.
