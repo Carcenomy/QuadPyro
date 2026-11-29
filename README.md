@@ -49,8 +49,8 @@ log lines mean: [`docs/README.TXT`](docs/README.TXT), shipped beside the exe as 
 ## Relative Performance
 
 If you have an NV1, you can more or less see where this is going. It's not going to set any speed
-records and definitely isn't as fast as Descent Team Network's d1_3dfx, but average frame rates
-are over 20fps.
+records and definitely isn't as fast as the Descent 1 3dfx Voodoo patch (code by Stefan Wiegand,
+published by the Descent Network Team in 1998), but average frame rates are over 20fps.
 
 The game runs at 640x480x16, so 2MB framebuffer on the NV1 will be required: Edge 3D 2120 owners
 be aware (a stock 2120 has 1MB and needs its second meg, which makes it a 2200).
