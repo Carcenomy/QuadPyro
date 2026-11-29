@@ -33,12 +33,13 @@ const unsigned char *qp_interp_poly;	/* the polygon opcode being drawn (NULL out
 const unsigned char *qp_interp_model;	/* the model data it belongs to */
 
 /* ---- DESCENT.SOW (tools/py/sowbake.py): per-polygon render changes, looked up by model and the
-   polygon's offset in its data. Version 2: a polygon is drawn as 1 or 2 curved patches, each on 4 of
-   the polygon's points (a repeated one: a triangle), with its other 5 surface points and, for rounded
-   faces, a normal per corner (smooth light round a ring). Caps and muzzles: textured or flat. ---- */
+   polygon's offset in its data. Version 3: a polygon is drawn as 1 to 4 curved patches, each on 4 of
+   the polygon's points (a repeated one: a triangle) or on its own 4 corners (with uvs, or a flat
+   colour: a muzzle disc), with its other 5 surface points and, for rounded faces, a normal per corner
+   (smooth light round a ring). ---- */
 #include "polyobj.h"
 #pragma pack(push, 1)
-typedef struct { unsigned char c[4]; vms_vector grid[5], normal[4]; } sowpatch;
+typedef struct { unsigned char kind, c[4], pad[3]; vms_vector pt[4]; fix uv[4][2]; vms_vector grid[5], normal[4]; } sowpatch;	/* kind 0: c = the polygon's points; 1: pt, uv; 2: pt, flat colour c[0..2] = r g b 0..63 */
 typedef struct { unsigned long off; unsigned short flags, np; sowpatch *p; } sowrec;
 #pragma pack(pop)
 int qp_sow_on = 1;	/* -nvnosow: 0 */
@@ -55,7 +56,7 @@ static void sow_load(void)
 	unsigned long nm, i, size, n, k;
 	sow_loaded = 1;
 	if (!f) { fprintf(stderr, "qpinterp: no DESCENT.SOW: models as Parallax drew them\n"); return; }
-	if (fread(sig, 1, 4, f) != 4 || memcmp(sig, "SOW2", 4) || fread(&nm, 4, 1, f) != 1) { fprintf(stderr, "qpinterp: DESCENT.SOW: not a SOW2 file (rebake it with this build's stage.bat)\n"); fclose(f); return; }
+	if (fread(sig, 1, 4, f) != 4 || memcmp(sig, "SOW3", 4) || fread(&nm, 4, 1, f) != 1) { fprintf(stderr, "qpinterp: DESCENT.SOW: not a SOW3 file (rebake it with this build's stage.bat)\n"); fclose(f); return; }
 	for (i = 0; i < nm; i++) {
 		int skip;
 		if (fread(&size, 4, 1, f) != 1 || fread(&n, 4, 1, f) != 1) break;
@@ -67,9 +68,9 @@ static void sow_load(void)
 			unsigned long off;
 			unsigned short fl, np;
 			sowpatch *pp;
-			if (fread(&off, 4, 1, f) != 1 || fread(&fl, 2, 1, f) != 1 || fread(&np, 2, 1, f) != 1 || np < 1 || np > 4) { fclose(f); fprintf(stderr, "qpinterp: DESCENT.SOW: bad record\n"); return; }
-			pp = (sowpatch *)malloc(np * sizeof(sowpatch));
-			if (!pp || fread(pp, sizeof(sowpatch), np, f) != np) { free(pp); fclose(f); return; }
+			if (fread(&off, 4, 1, f) != 1 || fread(&fl, 2, 1, f) != 1 || fread(&np, 2, 1, f) != 1 || np > 4) { fclose(f); fprintf(stderr, "qpinterp: DESCENT.SOW: bad record\n"); return; }
+			pp = (sowpatch *)malloc(np ? np * sizeof(sowpatch) : 1);	/* 0 patches: a joined face's other piece, drawn as nothing */
+			if (!pp || (np && fread(pp, sizeof(sowpatch), np, f) != np)) { free(pp); fclose(f); return; }
 			if (skip || !SowRec[i]) { free(pp); continue; }
 			SowRec[i][k].off = off; SowRec[i][k].flags = fl; SowRec[i][k].np = np; SowRec[i][k].p = pp;
 		}
@@ -188,22 +189,43 @@ static int model_screen_px(const unsigned char *model)
 /* a DESCENT.SOW record's patches: bm (textured, uvl and light l per point; corner normals give each
    corner its own light) or the flat colour. 1 = drawn (all patches; the first refusal means none were). */
 static fix poly_light(vms_vector *n, fix model_light_);
+int gr_find_closest_color(int r, int g, int b);
+/* a SOW flat colour (r g b 0..63 packed 6:6:6) as a palette index, looked up once per colour */
+static int sow_colour(int key)
+{
+	static int k_[8], c_[8], n_;
+	int i;
+	for (i = 0; i < n_; i++) if (k_[i] == key) return c_[i];
+	i = n_ < 8 ? n_++ : 7;
+	k_[i] = key; c_[i] = gr_find_closest_color(key >> 12 & 63, key >> 6 & 63, key & 63);
+	return c_[i];
+}
 static int sow_draw(const sowrec *r, int n, grs_bitmap *bm, int color, const g3s_uvl *uvl, fix l, int used_glow)
 {
 	int k, i;
 	for (k = 0; k < r->np; k++) {
 		const sowpatch *sp = &r->p[k];
-		g3s_point gp[5], *pl[4];
+		g3s_point gp[5], cp[4], *pl[4];
 		g3s_uvl uv[4];
 		fix lk[4];
 		int ok;
 		for (i = 0; i < 4; i++) {
-			int c = sp->c[i] < n ? sp->c[i] : n - 1;
-			pl[i] = point_list[c];
-			if (bm) { uv[i] = uvl[c]; lk[i] = (r->flags & 2) && !used_glow ? poly_light((vms_vector *)&sp->normal[i], model_light) : l; }
+			if (sp->kind == 0) {
+				int c = sp->c[i] < n ? sp->c[i] : n - 1;
+				pl[i] = point_list[c];
+				if (bm) uv[i] = uvl[c];
+			} else {
+				g3_rotate_point(&cp[i], (vms_vector *)&sp->pt[i]);
+				pl[i] = &cp[i];
+				uv[i].u = sp->uv[i][0]; uv[i].v = sp->uv[i][1]; uv[i].l = l;
+			}
+			if (bm) lk[i] = (r->flags & 2) && !used_glow ? poly_light((vms_vector *)&sp->normal[i], model_light) : l;
 		}
 		for (i = 0; i < 5; i++) g3_rotate_point(&gp[i], (vms_vector *)&sp->grid[i]);
-		ok = bm ? qp_obj_curved(bm, pl, uv, gp, lk) : qp_obj_curved_flat(color, pl, gp);
+		if (sp->kind == 2) {	/* a flat disc of its own colour (a muzzle) */
+			int key = (sp->c[0] & 63) << 12 | (sp->c[1] & 63) << 6 | (sp->c[2] & 63);
+			ok = qp_obj_curved_flat(sow_colour(key), pl, gp);
+		} else ok = bm ? qp_obj_curved(bm, pl, uv, gp, lk) : qp_obj_curved_flat(color, pl, gp);
 		if (!ok) { if (k == 0) return 0; break; }
 	}
 	qp_sow_drawn++;

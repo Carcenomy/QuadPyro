@@ -4,16 +4,20 @@
 # The model list and why: docs/sow-models.md
 
 round 0:3,5 11:3,5 25:3,5    # triangular barrels, low (0, 11, 25 are the same robot)
-round 3                      # three round barrels
-round 5                      # two round barrels
+round 3/nocone               # three round barrels (no cones: its pointed feet stay as they are)
+round 5/nocone               # two round barrels (no cones: its pyramid pods stay)
+muzzle 5 0.55                # with black muzzles
 round 7:2,6                  # two triangular barrels (not the four small limb rings)
 round 10                     # diamond pod underneath
+cap 10:0:18 like 30:0:37     # its front: the rotary cannon texture laid out as 30 has it (Parallax's diamond cut barrels off)
 round 14:2                   # one triangular barrel
 round 16                     # two pentagonal barrels
 round 18                     # two diamond barrels
+round 22/nocone              # one diamond barrel (no cones: its pointed legs stay)
 round 19 20                  # one pentagonal barrel
 round 30                     # hexagonal gun underneath
 round 32:2,4                 # two short triangular barrels
+round 36:2,4/merge           # two triangular barrels low (sides split in triangles); the upper pair blend into the body: left
 round 38:5,8                 # final boss: two triangular barrels, high
-# round 43   # Pyro-GX: off until split sides work (its right outer barrel has one side cut in two; rounding 3 of 4 looked lopsided)
-round 62 68 69 71 72         # missiles: hexagonal bodies
+round 43/merge/nocone        # Pyro-GX: wing barrels (one side of the right outer barrel is cut in two: joined first)
+round 62 68 69 70 71 72 77   # missiles: hexagonal bodies (70, 77: Mega)

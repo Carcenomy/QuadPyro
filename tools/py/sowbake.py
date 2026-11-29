@@ -5,7 +5,9 @@ Parallax's; only how polygons are drawn changes.
     python -I tools/py/sowbake.py [DESCENT.PIG] [tools/descent_sow.txt] [out DESCENT.SOW]
 
 descent_sow.txt, one command per line (# comments):
-    round M [M ...]     closed prism rings of these models drawn round (or `round *` for all models)
+    round M [M ...]     closed prism rings of these models drawn round (or `round *` for all models),
+                        with their end caps and muzzles bowed onto the same circles, and cone fans
+    round M:S,S         only the rings in submodels S
 
 Rounding (closed rings of 3+ long quads, every neighbour at the same angle, no face split in two):
 the ring's axis is its long edges' mean direction through the centroid of its vertices; each face
@@ -14,10 +16,20 @@ the centre pushed out onto the circle at that point's distance from the axis (ta
 corner gets the radial normal (smooth shading across the ring).
 
 DESCENT.SOW (little-endian):
-    "SOW1", u32 n_models; per model: u32 model_data_size (checked against the game's), u32 n_records;
+    "SOW3", u32 n_models; per model: u32 model_data_size (checked against the game's), u32 n_records;
     per record: u32 polygon offset in the model's data, u16 flags (1 = grid, 2 = corner normals),
-    u16 0, 5 points (grid indices 1 3 4 5 7: col * 3 + row, col along v0->v1, row along v0->v3), 4
-    corner normals; vectors are 3 x i32 fix (16.16), model space.
+    u16 n_patches; per patch (196 bytes): 8 bytes head: u8 kind (0: corners are the polygon's points,
+    u8 x 4 indices follow, a repeat = a degenerate edge; 1: explicit corners, the polygon's texture at
+    the given uvs; 2: explicit corners, flat colour, u8 r g b 0..63 follow), then 4 explicit corners,
+    4 uvs (2 x i32 fix), 5 points (grid indices 1 3 4 5 7: col * 3 + row, col along c0->c1, row along
+    c0->c3), 4 corner normals (zero without flag 2: the polygon's own light); vectors are 3 x i32 fix
+    (16.16), model space.
+
+    cap M:S:P like M:S:P   cap polygon P (submodel S) drawn with another cap's corner layout and uvs
+    muzzle M F             black discs F x the cap's size on M's forward-facing caps
+    round M/nocone         no cones (pointed fans) on M
+    round M/merge          coplanar pieces of a side joined first (sides Parallax split in two or three)
+    A record with no patches: the polygon is drawn as nothing (a joined face's other pieces).
 Derived from the game data: never committed (like the HOG and PIG)."""
 import os, sys, struct, math, collections
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -34,7 +46,9 @@ def walk(data, o, pts, polys, depth=0):
             o = base + cnt * 12
         elif op in (2, 3):
             idx = [ps.u16(data, o + 30 + i * 2) for i in range(cnt)]
-            polys.append(dict(off=o, kind='t' if op == 3 else 'f', idx=idx))
+            uv = [(struct.unpack_from('<i', data, o + 30 + ((cnt & ~1) + 1) * 2 + i * 12)[0] / 65536.0,
+                   struct.unpack_from('<i', data, o + 34 + ((cnt & ~1) + 1) * 2 + i * 12)[0] / 65536.0) for i in range(cnt)] if op == 3 else None
+            polys.append(dict(off=o, kind='t' if op == 3 else 'f', idx=idx, uv=uv, tex=ps.u16(data, o + 28)))
             o += 30 + ((cnt & ~1) + 1) * 2 + (cnt * 12 if op == 3 else 0)
         elif op == 4:
             walk(data, o + ps.u16(data, o + 28), pts, polys, depth + 1)
@@ -49,14 +63,21 @@ sub, dot, mag, unit, cross = ps.sub, ps.dot, ps.mag, ps.unit, ps.cross
 def add(a, b): return tuple(x + y for x, y in zip(a, b))
 def scl(a, k): return tuple(x * k for x in a)
 
-def corner_positions(pts, idx):
+def corner_positions(pts, idx, near=0.03, straight=0.9995):
     """positions in a polygon's point list of its distinct corners (a repeated point dropped)"""
-    def same(a, b): return mag(sub(pts[idx[a]], pts[idx[b]])) < 0.03	# Parallax's near-copies sit ~0.016 apart
+    def same(a, b): return mag(sub(pts[idx[a]], pts[idx[b]])) < near	# Parallax's near-copies sit ~0.016 apart
     out = []
     for k in range(len(idx)):
         if out and same(out[-1], k): continue
         out.append(k)
     while len(out) > 1 and same(out[-1], out[0]): out.pop()
+    changed = True	# and points on a straight edge (a T-junction where a neighbour's corner meets it)
+    while changed and len(out) > 3:
+        changed = False
+        for j in range(len(out)):
+            a, b, c = pts[idx[out[j - 1]]], pts[idx[out[j]]], pts[idx[out[(j + 1) % len(out)]]]
+            if dot(unit(sub(b, a)), unit(sub(c, b))) > straight:
+                out.pop(j); changed = True; break
     return out
 
 def closed_rings(pts, polys):
@@ -186,9 +207,9 @@ def ring_ends(pts, polys, axis, faces, ring_pis):
             t = dot(sub(pts[i], cen), axis)
             ends[0 if t < (lo + hi) / 2 else 1].add(ps.key(pts[i]))
     rmax = max(mag(radial(pts[i])) for f in faces for i in polys[f['pi']]['idx'])
-    recs = {}
+    recs, info = {}, {}
     for pi, poly in enumerate(polys):
-        if pi in ring_pis or any(i not in pts for i in poly['idx']): continue
+        if pi in ring_pis or poly['kind'] == 'merged' or any(i not in pts for i in poly['idx']): continue
         pos = corner_positions(pts, poly['idx'])
         if not 3 <= len(pos) <= 6: continue
         C = [pts[poly['idx'][k]] for k in pos]
@@ -203,15 +224,17 @@ def ring_ends(pts, polys, axis, faces, ring_pis):
             muzzle = abs(dot(nrm, axis)) > 0.97 and mag(radial(cc)) < 0.25 * rmax and near_end and all(mag(radial(c)) < rmax for c in C)
         if not (cap or muzzle): continue
         P = disc_patches(C, foot, radial, onto)
-        if P: recs[poly['off']] = [(tuple(pos[c] for c in cs), M, N) for cs, M, N in P]
-    return recs
+        if P:
+            recs[poly['off']] = [(tuple(pos[c] for c in cs), M, N) for cs, M, N in P]
+            info[poly['off']] = (pi, 'cap' if cap else 'muzzle')
+    return recs, info
 
 def closed_cones(pts, polys, skip):
     """[(apex, [poly indices in fan order])]: closed fans of triangles round one apex (missile noses,
     spikes), each sharing its two apex edges with its neighbours, one turn angle all round"""
     tris = {}
     for pi, p in enumerate(polys):
-        if pi in skip or len(p['idx']) != 3 or any(i not in pts for i in p['idx']): continue
+        if pi in skip or p['kind'] == 'merged' or len(p['idx']) != 3 or any(i not in pts for i in p['idx']): continue
         tris[pi] = [pts[i] for i in p['idx']]
     by_vert = collections.defaultdict(list)
     for pi, P in tris.items():
@@ -280,6 +303,146 @@ def round_cone(pts, polys, apex, order):
         recs[poly['off']] = [((b1, b2, ka, ka), [M1, M3, M4, M5, M7], N)]
     return recs
 
+def explicit(P, UV, patches):
+    """patches on indices into P (points) / UV turned into explicit-corner patches"""
+    out = []
+    for cs, M, N in patches:
+        out.append(dict(pts=[P[c] for c in cs], uv=[UV[c] for c in cs], M=M, N=N))
+    return out
+
+def cap_layout(pts, polys, pi):
+    """a cap's corners relative to its centre, in units of its radius, with their uvs"""
+    p = polys[pi]
+    C = [pts[i] for i in p['idx']]
+    cen = scl(tuple(sum(x) for x in zip(*C)), 1.0 / len(C))
+    R = sum(mag(sub(c, cen)) for c in C) / len(C)
+    nrm = unit(cross(sub(C[1], C[0]), sub(C[2], C[0])))
+    return [scl(sub(c, cen), 1.0 / R) for c in C], list(p['uv']), nrm
+
+def cap_from(pts, polys, pi, layout, ring):
+    """cap pi redrawn with a reference cap's corner layout and uvs (same facing), its edges bowed onto the
+    ring's circle: [explicit patch]"""
+    offs, uvs, rn = layout
+    p = polys[pi]
+    C = [pts[i] for i in p['idx']]
+    cen = scl(tuple(sum(x) for x in zip(*C)), 1.0 / len(C))
+    nrm = unit(cross(sub(C[1], C[0]), sub(C[2], C[0])))
+    if dot(nrm, rn) < 0.99: raise SystemExit('cap: the reference cap faces another way')
+    R = sum(mag(sub(c, cen)) for c in C) / len(C)
+    P = [add(cen, scl(o, R)) for o in offs]
+    axis, faces = ring
+    _, foot, radial, onto = ring_frame(pts, polys, axis, faces)
+    return explicit(P, uvs, disc_patches(P, foot, radial, onto))
+
+def muzzle_disc(pts, polys, pi, frac, ring, rgb=(0, 0, 0)):
+    """a flat disc (a muzzle) frac of cap pi's size, just in front of it: [explicit flat patch]"""
+    p = polys[pi]
+    C = [pts[i] for i in p['idx']]
+    cen = scl(tuple(sum(x) for x in zip(*C)), 1.0 / len(C))
+    nrm = unit(cross(sub(C[1], C[0]), sub(C[2], C[0])))
+    R = sum(mag(sub(c, cen)) for c in C) / len(C) * frac
+    e1 = unit(sub(C[0], cen)); e2 = cross(nrm, e1)
+    lift = scl(nrm, 0.01)
+    P = [add(add(cen, lift), add(scl(e1, R * math.cos(a)), scl(e2, R * math.sin(a)))) for a in [k * math.pi / 2 + math.pi / 4 for k in range(4)]]
+    # the disc's own circle: centre cen, normal nrm
+    def foot(q): return add(cen, scl(nrm, dot(sub(q, cen), nrm)))
+    def radial(q): return sub(q, foot(q))
+    def onto(q, r):
+        f = foot(q); d = sub(q, f)
+        return add(f, scl(unit(d), r)) if mag(d) > 1e-9 else q
+    out = explicit(P, [(0, 0)] * 4, disc_patches(P, foot, radial, onto))
+    for x in out: x['rgb'] = rgb
+    return out
+
+def merge_faces(pts, polys):
+    """polys with coplanar textured pieces that share edges (same texture, normals within 12 degrees)
+    joined into one face where the join's outline has 4 corners (near points and nearly straight
+    runs dropped): Parallax split some barrel sides into 2-3 triangles. A joined face keeps the
+    largest piece's offset (it draws the face, with explicit corners) and lists the others in
+    'members' (drawn as nothing). Returns the new list; untouched polys as they were."""
+    def normal(p):
+        C = [pts[i] for i in p['idx']]
+        n = (0.0, 0.0, 0.0)
+        for k in range(1, len(C) - 1): n = add(n, cross(sub(C[k], C[0]), sub(C[k + 1], C[0])))
+        return unit(n) if mag(n) > 1e-12 else None
+    def area(p):
+        C = [pts[i] for i in p['idx']]
+        n = (0.0, 0.0, 0.0)
+        for k in range(1, len(C) - 1): n = add(n, cross(sub(C[k], C[0]), sub(C[k + 1], C[0])))
+        return mag(n) / 2
+    tex = [pi for pi, p in enumerate(polys) if p['kind'] == 't' and all(i in pts for i in p['idx']) and normal(p)]
+    N = {pi: normal(polys[pi]) for pi in tex}
+    edges = collections.defaultdict(list)	# by point indices
+    for pi in tex:
+        idx = polys[pi]['idx']
+        for k in range(len(idx)):
+            a, b = idx[k], idx[(k + 1) % len(idx)]
+            if a != b: edges[frozenset((a, b))].append(pi)
+    parent = {pi: pi for pi in tex}
+    def find(x):
+        while parent[x] != x: parent[x] = parent[parent[x]]; x = parent[x]
+        return x
+    for e, ps_ in edges.items():
+        if len(ps_) != 2: continue
+        a, b = ps_
+        if polys[a]['tex'] != polys[b]['tex'] or dot(N[a], N[b]) < math.cos(math.radians(12)): continue
+        parent[find(a)] = find(b)
+    groups = collections.defaultdict(list)
+    for pi in tex: groups[find(pi)].append(pi)
+    out = [dict(p) for p in polys]
+    gone = set()
+    for g in groups.values():
+        if len(g) < 2: continue
+        # outline: edges used once in the group, chained
+        cnt = collections.Counter()
+        dirs = {}
+        for pi in g:
+            idx = polys[pi]['idx']
+            for k in range(len(idx)):
+                a, b = idx[k], idx[(k + 1) % len(idx)]
+                if a == b: continue
+                cnt[frozenset((a, b))] += 1; dirs[frozenset((a, b))] = (a, b)
+        bound = [dirs[e] for e, c in cnt.items() if c == 1]
+        nxt = {}
+        ok = True
+        for a, b in bound:
+            if a in nxt: ok = False
+            nxt[a] = b
+        if not ok or not bound: continue
+        loop, a = [], bound[0][0]
+        while a not in loop:
+            loop.append(a)
+            a = nxt.get(a)
+            if a is None: ok = False; break
+        if not ok or len(loop) != len(bound): continue
+        pos = corner_positions(pts, loop, near=0.07, straight=0.97)
+        if len(pos) != 4: continue
+        uvat = {}
+        for pi in g:
+            for i, uv in zip(polys[pi]['idx'], polys[pi]['uv']): uvat.setdefault(i, uv)
+        host = max(g, key=lambda pi: area(polys[pi]))
+        corners = [loop[k] for k in pos]
+        out[host] = dict(polys[host], idx=corners, uv=[uvat[i] for i in corners], virtual=True,
+                         members=[polys[pi]['off'] for pi in g if pi != host])
+        gone |= set(pi for pi in g if pi != host)
+    for pi in gone: out[pi] = dict(out[pi], kind='merged')	# not a face of its own any more
+    # joined faces whose corners nearly meet (ragged ends) share one point there, so their ring closes
+    canon = []
+    for p in out:
+        if not p.get('virtual'): continue
+        idx = list(p['idx'])
+        for k, i in enumerate(idx):
+            for c in canon:
+                if c != i and mag(sub(pts[c], pts[i])) < 0.07: idx[k] = c; break
+            else:
+                if i not in canon: canon.append(i)
+        p['idx'] = idx	# uvs stay the face's own (the points sit within 0.07)
+    return out
+
+def as_explicit(pts, poly, patches):
+    """a joined face's patches (corner indices into its outline) as explicit-corner patches"""
+    return [dict(pts=[pts[poly['idx'][c]] for c in cs], uv=[poly['uv'][c] for c in cs], M=M, N=N) for cs, M, N in patches]
+
 def fixv(v): return struct.pack('<3i', *[int(round(x * 65536.0)) for x in v])
 
 def main():
@@ -287,42 +450,83 @@ def main():
     cfg = sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'descent_sow.txt')
     out = sys.argv[3] if len(sys.argv) > 3 else 'DESCENT.SOW'
     models, robot_models, ship = ps.tables(open(pig, 'rb').read())
-    want = {}	# model -> set of submodels, or None for all
+    want, nocone, caps, muzzles, merge = {}, set(), {}, {}, set()
+    def sub_polys(mi, k):
+        pts, polys = {}, []
+        walk(models[mi]['data'], models[mi]['ptrs'][k], pts, polys)
+        return pts, polys
     for line in open(cfg, encoding='utf-8'):
         w = line.split('#')[0].split()
         if not w: continue
         if w[0] == 'round':
             for a in w[1:]:
+                a, _, opt = a.partition('/')
                 m, _, subs = a.partition(':')
                 for mi in (range(len(models)) if m == '*' else [int(m)]):
                     if subs: want[mi] = (want.get(mi) or set()) | set(int(x) for x in subs.split(','))
                     else: want[mi] = None
-        else: raise SystemExit('descent_sow.txt: unknown command %r' % w[0])
-    blob = [b'SOW2', struct.pack('<I', len(models))]
+                    for o in opt.split('/') if opt else []:
+                        if o == 'nocone': nocone.add(mi)
+                        elif o == 'merge': merge.add(mi)
+                        else: raise SystemExit('descent_sow.txt: unknown option /%s' % o)
+        elif w[0] == 'cap' and len(w) == 4 and w[2] == 'like':
+            t = [int(x) for x in w[1].split(':')]; r = [int(x) for x in w[3].split(':')]
+            rp, rpolys = sub_polys(r[0], r[1])
+            caps[tuple(t)] = cap_layout(rp, rpolys, r[2])
+        elif w[0] == 'muzzle' and len(w) == 3:
+            muzzles[int(w[1])] = float(w[2])
+        else: raise SystemExit('descent_sow.txt: cannot read %r' % line.strip())
+    blob = [b'SOW3', struct.pack('<I', len(models))]
     total = 0
     for mi, mo in enumerate(models):
         recs = {}
         if mi in want:
-            nring = ncap = ncone = 0
+            nring = ncap = ncone = nmuz = 0
             for k in range(mo['n_models']):
                 if want[mi] is not None and k not in want[mi]: continue
-                pts, polys = {}, []
-                walk(mo['data'], mo['ptrs'][k], pts, polys)
+                pts, polys = sub_polys(mi, k)
+                if mi in merge: polys = merge_faces(pts, polys)
                 rings = closed_rings(pts, polys)
                 ring_pis = set(f['pi'] for _, faces in rings for f in faces)
-                for axis, faces in rings:
+                for ring in rings:
+                    axis, faces = ring
                     recs.update(round_ring(pts, polys, axis, faces)); nring += 1
-                    for off, P in ring_ends(pts, polys, axis, faces, ring_pis).items():
-                        if off not in recs: recs[off] = P; ncap += 1
-                for apex, order in closed_cones(pts, polys, ring_pis):
-                    recs.update(round_cone(pts, polys, apex, order)); ncone += 1
-            print('model %d: %d rings, %d ends (caps and muzzles), %d cones, %d records' % (mi, nring, ncap, ncone, len(recs)))
+                    er, info = ring_ends(pts, polys, axis, faces, ring_pis)
+                    for off, P in er.items():
+                        if off in recs: continue
+                        pi, kind = info[off]
+                        if (mi, k, pi) in caps: P = cap_from(pts, polys, pi, caps[(mi, k, pi)], ring)
+                        if kind == 'cap' and mi in muzzles:
+                            C = [pts[i] for i in polys[pi]['idx']]
+                            nz = unit(cross(sub(C[1], C[0]), sub(C[2], C[0])))[2]
+                            if nz > 0.9: P = list(P) + muzzle_disc(pts, polys, pi, muzzles[mi], ring); nmuz += 1
+                        recs[off] = P; ncap += 1
+                if mi not in nocone:
+                    for apex, order in closed_cones(pts, polys, ring_pis):
+                        recs.update(round_cone(pts, polys, apex, order)); ncone += 1
+                for p in polys:	# joined faces: explicit corners, their other pieces drawn as nothing
+                    if p.get('virtual') and p['off'] in recs:
+                        recs[p['off']] = [x if isinstance(x, dict) else as_explicit(pts, p, [x])[0] for x in recs[p['off']]]
+                        for o in p['members']: recs[o] = []
+            print('model %d: %d rings, %d ends, %d cones, %d muzzles, %d records' % (mi, nring, ncap, ncone, nmuz, len(recs)))
         blob.append(struct.pack('<II', mo['size'], len(recs)))
         for off in sorted(recs):
             P = recs[off]
-            blob.append(struct.pack('<IHH', off, 1 | (2 if P[0][2] else 0), len(P)))
-            for corners, M, N in P:
-                blob.append(struct.pack('<4B', *corners) + b''.join(fixv(v) for v in M) + b''.join(fixv(n) for n in (N or [(0, 0, 0)] * 4)))
+            first = P[0] if P else None
+            smooth = first is not None and (first[2] if isinstance(first, tuple) else first['N']) is not None
+            blob.append(struct.pack('<IHH', off, 1 | (2 if smooth else 0), len(P)))
+            for x in P:
+                if isinstance(x, tuple):
+                    cs, M, N = x
+                    head = struct.pack('<8B', 0, cs[0], cs[1], cs[2], cs[3], 0, 0, 0)
+                    C4, UV = [(0, 0, 0)] * 4, [(0, 0)] * 4
+                else:
+                    M, N, C4, UV = x['M'], x['N'], x['pts'], x['uv']
+                    if 'rgb' in x: head = struct.pack('<8B', 2, int(x['rgb'][0]), int(x['rgb'][1]), int(x['rgb'][2]), 0, 0, 0, 0)
+                    else: head = struct.pack('<8B', 1, 0, 0, 0, 0, 0, 0, 0)
+                blob.append(head + b''.join(fixv(v) for v in C4)
+                            + b''.join(struct.pack('<2i', int(round(u * 65536)), int(round(v * 65536))) for u, v in UV)
+                            + b''.join(fixv(v) for v in M) + b''.join(fixv(n) for n in (N or [(0, 0, 0)] * 4)))
         total += len(recs)
     open(out, 'wb').write(b''.join(blob))
     print('%s: %d models, %d records' % (out, len(models), total))
