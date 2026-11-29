@@ -231,7 +231,7 @@ static int src_ok, last_win[4] = { -1, -1, -1, -1 }, base_sent = -1;
 static u16 Conv[200][320];
 static unsigned conv_ver[NTY][NTX];
 static int conv_gen[NTY][NTX];
-int qp_over_old;	/* -nv2dold */
+int qp_over_old = 1;	/* Wub 180020: no gain (24.40 vs 24.59 fps; the layer is card-bound, texel intake + fill), so off by default; -nv2dnew turns it on */
 static void conv_tile(int tx, int ty)
 {
 	int x, y;

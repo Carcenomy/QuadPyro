@@ -123,7 +123,7 @@ static void nv_open(void)
 	if (FindArg("-nv2doff")) qp_over_on = 0;
 	if (FindArg("-nv2dnosend")) qp_over_nosend = 1;
 	if (FindArg("-nv2dopaque")) qp_over_opaque = 1;
-	if (FindArg("-nv2dold")) { extern int qp_over_old; qp_over_old = 1; }	/* the 2D layer as in 171251 (palette while streaming, one tile row per patch) */
+	if (FindArg("-nv2dnew")) { extern int qp_over_old; qp_over_old = 0; }	/* 2D layer: ready ARGB1555 texels over the 3D, joined rows (no gain on Wub 180020) */
 	if ((t = FindArg("-nv2dmap")) != 0 && Args[t + 1]) { extern int qp_over_map; qp_over_map = atoi(Args[t + 1]); }
 	if (FindArg("-nvnosprite")) qp_spr_off = 1;
 	if (FindArg("-nvobjflat")) qp_obj_on = 0;
