@@ -12,4 +12,15 @@ Sibling of quadbuild; meant to end up in the FirstWave NV1 test suite.
 - Toolchain: VC6 via `tools\env.bat` (same as quadbuild; never name a script link.bat).
   Python 3.12 (user install) for probe scripts only: `python -I tools\py\<script>.py <file>`.
 
+## Game files
+
+Put your own Descent 1.4 or 1.5 (registered) `DESCENT.HOG` and `DESCENT.PIG` next to `d1nv1.exe`.
+If either is missing, the game says so in a message box and stops.
+
+`DESCENT.SOW` holds QuadPyro's render-only model changes (rounded barrels, muzzles, missile noses;
+list in `tools\descent_sow.txt`). It is derived from the PIG, so it is never distributed: the game
+bakes it on its first start (a fraction of a second) and again whenever its format changes.
+`makesow.exe` does the same by hand (`makesow GAME_FOLDER`). The C baker (`src\sowbake.c`) and the
+Python reference (`tools\py\sowbake.py`) write identical files; `tools\stage.bat` checks.
+
 See `docs\formats.md` for verified formats and the scene's data, `docs\plan.md` for the plan.
