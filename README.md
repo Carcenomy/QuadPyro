@@ -1,29 +1,72 @@
 # QuadPyro
 
-The Descent 1 level 1 exit sequence (tunnel fly-out, terrain, planet, exit explosion) rebuilt
-for the NV1 (Diamond Edge 3D, Win95 machine "Wub"): a self-contained scene player that reads
-the user's own DESCENT.HOG / DESCENT.PIG and plays the sequence along its scripted path.
-Sibling of quadbuild; meant to end up in the FirstWave NV1 test suite.
+Parallax Software's **Descent** (1.5), ported to Windows 95 and drawn by the **NVIDIA NV1**
+(Diamond Edge 3D) with the card's own primitive: the quadratic texture patch. Mine walls bend
+where Descent's rooms are round, robots' gun barrels and missile noses are rounded, and the moon
+surface at the end of level 1 is curved.
 
-- Source of truth: the original Parallax source, `..\refs\descent`. D1X-Rebirth is a cross-check.
-- Licence: code derived from the Parallax source is under its non-commercial licence
-  (no revenue, keep Parallax's notice in derived files).
-- Game data (HOG/PIG) is the user's, never committed or distributed. Local copy: `..\refs\descent-data`.
-- Toolchain: VC6 via `tools\env.bat` (same as quadbuild; never name a script link.bat).
-  Python 3.12 (user install) for probe scripts only: `python -I tools\py\<script>.py <file>`.
+Gameplay is Parallax's code, unchanged in what it computes (fixed-point maths bit-exact against the
+original Watcom build). The picture, the platform under it (Win95, DirectSound, DirectInput,
+Winsock IPX) and the sound back end are new. Network games over IPX play against DOS Descent 1.5.
 
-## Game files
+Runs on: a Win95 PC with an NV1 (Diamond Edge 3D) and its driver, desktop at 640x480 in 16-bit
+colour. Developed and tested on a Pentium 200 MMX ("Wub").
 
-Put your own Descent 1.4 or 1.5 (registered) `DESCENT.HOG` and `DESCENT.PIG` next to `QUADPYRO.EXE` (built as `out\d1nv1.exe`; `tools\stage.bat` names it).
-If either is missing, the game says so in a message box and stops.
+## Playing
 
-`DESCENT.SOW` holds QuadPyro's render-only model changes (rounded barrels, muzzles, missile noses;
-list in `tools\descent_sow.txt`). It is derived from the PIG, so it is never distributed: the game
-bakes it on its first start (about 3 s on a P200) and again whenever its format changes.
-`out\makesow.exe` (not shipped) does the same by hand (`makesow GAME_FOLDER`). The C baker (`src\sowbake.c`) and the
-Python reference (`tools\py\sowbake.py`) write identical files; `tools\stage.bat` checks.
+1. Get `QUADPYRO.EXE` (Releases, or build it: below).
+2. Put your own Descent 1.4 or 1.5 (registered) `DESCENT.HOG` and `DESCENT.PIG` beside it.
+   QuadPyro includes no game data; if either file is missing it says so and stops.
+3. Run it. On first start it makes `DESCENT.SOW` (its model rounding, worked out from your PIG; a
+   few seconds on a P200).
 
-Every command-line option, the timedemo runs we used on Wub and what the log lines mean are in
-`docs\README.TXT` (shipped as README.TXT).
+Keys, options (Parallax's and ours), network setup, the timedemo runs we used and what the log
+lines mean: [`docs/README.TXT`](docs/README.TXT), shipped beside the exe as README.TXT.
 
-See `docs\formats.md` for verified formats and the scene's data, `docs\plan.md` for the plan.
+## Building
+
+Windows, with:
+
+- Visual C++ 6.0 (`C:\VC6`), the DirectX 5 SDK and NVIDIA's NV1 SDK (NVLIB 1.50); paths in
+  `tools\env.bat`.
+- JWasm, for Parallax's assembly (3D library, fixed-point maths), which is built unchanged:
+  `..\toolchains\jwasm\JWasm.exe`.
+- Python 3 (build scripts and the reference model baker).
+- Parallax's Descent 1.5 source release (1998), unpacked as `..\refs\descent`. The build copies
+  it to `out\d1src` and applies `tools\d1patches.py` (every change, with its reason); the release
+  itself is never edited and is not in this repository.
+- Your Descent data in `..\refs\descent-data` (for the baker check in `stage.bat`).
+
+```
+python -I tools\d1port.py      compile (Parallax's code + ours) into out\d1obj
+python -I tools\d1link.py      out\d1game.exe (simulator), out\d1nv1.exe (the NV1 game), out\makesow.exe
+tools\stage.bat                out\release: QUADPYRO.EXE + README.TXT
+```
+
+`d1game.exe` runs the same code on any PC against a software simulation of the NV1 (handy for
+screenshots: `-nvshot`).
+
+## Where things are
+
+- `src\d1\` the port: platform (`qpplat.c`, `qpcompat.h`), NV1 bridge (`qpnv.c`, `qpface.c`
+  walls, `qpinterp.c` models, `qpover.c` cockpit and sprites, `qpterr.c` terrain), sound
+  (`qpsound.c`), input (`qpinput.c`), IPX (`qpipx.c`), first start (`qpfirst.c`), title card,
+  credits, model viewer, timedemo.
+- `src\nvdev.c` the NV1 device (NVLIB objects, patch submission, the simulator).
+- `src\sowbake.c` / `tools\py\sowbake.py` the model baker (C in the game, Python the reference;
+  byte-identical output), driven by `tools\descent_sow.txt`.
+- `src\*.c` (the others) the stand-alone exit-sequence player the project started as.
+- `docs\` formats, plans and the model notes; `results\` raw Wub logs.
+
+## Licence
+
+Descent's source is Parallax Software's, released for non-commercial use. QuadPyro is a
+derivative and is under the same terms as a whole: free, non-commercial, revenue-free. See
+[`LICENSE`](LICENSE). The game data is Interplay's: bring your own.
+
+## Credits
+
+Port and NV1 renderer: Carcenomy and Claude (Anthropic). Testing: Carcenomy.
+Thanks to Parallax Software for Descent and its source, Interplay, NVIDIA for the NV1 and its SDK,
+Diamond Multimedia for the Edge 3D, Microsoft for Windows 95 and DirectX, and the D1X-Rebirth team
+for a second pair of eyes. And Wub, our best little buddy, who made this even remotely possible.
