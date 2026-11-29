@@ -36,10 +36,17 @@ copy /y "%~dp0run2d.bat" "%DST%\" >nul
 copy /y "%~dp0runrobots.bat" "%DST%\" >nul
 copy /y "%~dp0runsnd.bat" "%DST%\" >nul
 copy /y "%~dp0runview.bat" "%DST%\" >nul
-rem DESCENT.SOW (render-only model changes) baked from the PIG and tools\descent_sow.txt; derived from
-rem the game data, so it is made here and deployed to the share, never committed
-python -I "%~dp0py\sowbake.py" "%~dp0..\..\refs\descent-data\DESCENT.PIG" "%~dp0descent_sow.txt" "%DST%\DESCENT.SOW" >nul
-if errorlevel 1 echo STAGE NOTE: DESCENT.SOW not baked (models drawn as Parallax drew them)
+rem DESCENT.SOW is not shipped: the game bakes it on first start (src/d1/qpfirst.c), as players will.
+rem makesow.exe (the same baker, by hand) goes along. Check: the C baker and the Python reference
+rem (tools/py/sowbake.py) must write the same bytes.
+copy /y "%~dp0..\out\makesow.exe" "%DST%\" >nul
+if exist "%DST%\DESCENT.SOW" del "%DST%\DESCENT.SOW"
+"%~dp0..\out\makesow.exe" "%~dp0..\..\refs\descent-data" -o "%TEMP%\qp_c.sow" -q >nul
+python -I "%~dp0py\sowbake.py" "%~dp0..\..\refs\descent-data\DESCENT.PIG" "%~dp0descent_sow.txt" "%TEMP%\qp_py.sow" >nul
+fc /b "%TEMP%\qp_c.sow" "%TEMP%\qp_py.sow" >nul
+if errorlevel 1 echo STAGE NOTE: makesow.exe and tools\py\sowbake.py DIFFER (DESCENT.SOW)
+if not errorlevel 1 echo DESCENT.SOW: C and Python bakers agree
+del "%TEMP%\qp_c.sow" "%TEMP%\qp_py.sow" >nul 2>nul
 :nod1
 echo STAGE OK: %DST%
 dir /b "%DST%"

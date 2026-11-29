@@ -24,7 +24,25 @@ def main():
     if rc == 0:	# GUI subsystem (no DOS box); main() still the entry, notes go to d1err.log
         rc = link_one('d1nv1', ['nvdev', 'qpnv'], LIBS + ['advapi32.lib', 'ddraw.lib', 'nvw32ms.lib', 'nvvmms.lib', 'nvlib.lib'],
                       ['/subsystem:windows', '/entry:mainCRTStartup'])
+    if rc == 0:
+        rc = link_makesow()
     return rc
+
+
+def link_makesow():
+    """makesow.exe: Win32 console tool, src/makesow.c + the game's baker (src/sowbake.c)"""
+    env = d1port.vc6_env()
+    out = d1port.OUT
+    link = os.path.join(os.path.dirname(env['QP_CL']), 'link.exe')
+    objs = [os.path.join(out, 'makesowobj', 'makesow.obj'), os.path.join(d1port.OBJ, 'OURS', 'sowbake.obj')]
+    p = subprocess.run([link, '/nologo', '/subsystem:console', '/out:' + os.path.join(out, 'makesow.exe')] + objs + ['kernel32.lib', 'user32.lib'],
+                       cwd=out, env=env, capture_output=True, text=True, errors='replace')
+    text = p.stdout + p.stderr
+    unres = sorted(set(re.findall(r'unresolved external symbol (\S+)', text)))
+    print('makesow: rc=%d; %d unresolved' % (p.returncode, len(unres)))
+    for l in text.splitlines():
+        if 'LNK' in l: print('  ' + l.strip())
+    return p.returncode
 
 
 def link_one(name, swap, libs, sub=('/subsystem:console',)):

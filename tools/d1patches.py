@@ -15,6 +15,7 @@ Force-included into every file: src/d1/qpcompat.h (DOS keywords, REGS/int386 tha
 
 PATCHES = [
     # ---- our title card after Parallax's logo (src/d1/qptitle.c) ----
+    ('MAIN/INFERNO.C', '\tInitArgs( argc,argv );', '\tInitArgs( argc,argv );\n\tqp_first_start();\t/* qp: game files there? DESCENT.SOW baked if missing (qpfirst.c) */', 1),
     ('MAIN/INFERNO.C', '\t\tshow_title_screen( "logo.pcx", 1 );', '\t\tshow_title_screen( "logo.pcx", 1 );\n\t\tqp_title_nv1();\t/* qp */', 1),
     # ---- default controls (user, 2026-11-28): W/S accelerate/reverse, A/D slide left/right, Space/C
     # slide up/down (keypad keys kept as the second keys); secondary fire off Space (the right mouse

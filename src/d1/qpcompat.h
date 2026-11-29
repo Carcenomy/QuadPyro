@@ -93,6 +93,7 @@ int qp_view_main(void);	/* qpview.c: -qpview, the model viewer */
 int qp_endlevel_test(void);	/* qpexit.c: -qpendlevel */
 void qp_endlevel_tick(void);
 void qp_title_nv1(void);
+void qp_first_start(void);	/* qpfirst.c: game files check, DESCENT.SOW baked if missing */
 void qp_mark(int b);	/* qpnv.c: frame split (GameLoop) */	/* qptitle.c: our title card (NV1 sphere) */
 void qp_clear_3d_canvas(void);	/* qpover.c */
 struct _grs_canvas;

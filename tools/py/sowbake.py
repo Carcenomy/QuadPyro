@@ -121,7 +121,7 @@ def closed_rings(pts, polys):
         while st:
             x = st.pop()
             if x in seen: continue
-            seen.add(x); comp.append(x); st.extend(nb[x])
+            seen.add(x); comp.append(x); st.extend(sorted(nb[x]))	# sorted: the C baker (src/sowbake.c) walks the same order
         if len(comp) < 3 or len(comp) > 12 or not all(len(nb[x]) == 2 for x in comp): continue
         if len(set(x[0] for x in comp)) != len(comp) or any(x[0] in used for x in comp): continue
         def normal(x):
@@ -445,10 +445,14 @@ def as_explicit(pts, poly, patches):
 
 def fixv(v): return struct.pack('<3i', *[int(round(x * 65536.0)) for x in v])
 
+DEFAULT_CFG = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'descent_sow.txt')
+
 def main():
-    pig = sys.argv[1] if len(sys.argv) > 1 else r'C:\Users\Claude\Code\refs\descent-data\DESCENT.PIG'
-    cfg = sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'descent_sow.txt')
-    out = sys.argv[3] if len(sys.argv) > 3 else 'DESCENT.SOW'
+    if len(sys.argv) < 2: raise SystemExit('usage: python -I tools/py/sowbake.py DESCENT.PIG [descent_sow.txt] [out DESCENT.SOW]   (or tools/makesow.py GAME_FOLDER)')
+    bake(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else DEFAULT_CFG, sys.argv[3] if len(sys.argv) > 3 else 'DESCENT.SOW')
+
+def bake(pig, cfg, out, log=print):
+    """DESCENT.SOW from DESCENT.PIG and descent_sow.txt; returns (models, records)"""
     models, robot_models, ship = ps.tables(open(pig, 'rb').read())
     want, nocone, caps, muzzles, merge = {}, set(), {}, {}, set()
     def sub_polys(mi, k):
@@ -508,7 +512,7 @@ def main():
                     if p.get('virtual') and p['off'] in recs:
                         recs[p['off']] = [x if isinstance(x, dict) else as_explicit(pts, p, [x])[0] for x in recs[p['off']]]
                         for o in p['members']: recs[o] = []
-            print('model %d: %d rings, %d ends, %d cones, %d muzzles, %d records' % (mi, nring, ncap, ncone, nmuz, len(recs)))
+            log('model %d: %d rings, %d ends, %d cones, %d muzzles, %d records' % (mi, nring, ncap, ncone, nmuz, len(recs)))
         blob.append(struct.pack('<II', mo['size'], len(recs)))
         for off in sorted(recs):
             P = recs[off]
@@ -529,7 +533,8 @@ def main():
                             + b''.join(fixv(v) for v in M) + b''.join(fixv(n) for n in (N or [(0, 0, 0)] * 4)))
         total += len(recs)
     open(out, 'wb').write(b''.join(blob))
-    print('%s: %d models, %d records' % (out, len(models), total))
+    log('%s: %d models, %d records' % (out, len(models), total))
+    return len(models), total
 
 if __name__ == '__main__':
     main()
