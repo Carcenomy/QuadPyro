@@ -43,6 +43,8 @@ void qp_face_saw_3d(int *x, int *y, int *w, int *h);	/* qpface.c */
 int qp_nv_is_up(void);	/* qpnv.c */
 void scale_bitmap(grs_bitmap *bp, grs_point *vertbuf);	/* 2D/SCALE.C */
 long qp_spr_total, qp_spr_refused, qp_ov_patches;	/* whole run */
+long qp_spr_clipped;	/* whole run: sprites drawn clipped to the window (close to the eye) */
+void qp_face_window(int *o);	/* qpface.c */
 double qp_spr_texels, qp_ov_texels;
 int qp_over_nosend;	/* -nv2dnosend: all 2D-layer work, no patches sent (its CPU cost alone) */
 int qp_over_opaque;	/* -nv2dopaque: tiles over the 3D sent as plain patches (wrong picture; timing the cutout class) */
@@ -158,16 +160,43 @@ void qp_sprite(grs_bitmap *bm, grs_point *v)
 	sx = nvd_width() / (double)(qp_screen_w ? qp_screen_w : 320); sy = nvd_height() / (double)(qp_screen_h ? qp_screen_h : 200);
 	x0 = (v[0].x / 65536.0 + ox) * sx; y0 = (v[0].y / 65536.0 + oy) * sy;
 	x1 = (v[2].x / 65536.0 + ox) * sx; y1 = (v[2].y / 65536.0 + oy) * sy;
-	if (x0 < -2000 || y0 < -2000 || x1 > 2000 || y1 > 2000) { qp_spr_refused++; return; }	/* the card's coordinate range */
-	for (i = 0; i + 1 < s->nl && (s->w >> (i + 1)) >= (x1 - x0) * 0.5 * 0.71 && (s->h >> (i + 1)) >= (y1 - y0) * 0.5 * 0.71; i++) ;	/* level: density 0.5, nearest */
-	memset(&r, 0, sizeof(r));
-	r.w = s->w >> i; r.h = s->h >> i;
-	r.ix = s->lv[i]; r.ixpitch = r.w; r.sx = 1; r.pal = Raw555; r.cut = 1;	/* coloured while streaming */
+	qp_face_clip_canvas();
+	{	/* clipped to the window, as Parallax's scale_bitmap clips: a sprite close to the eye runs far past
+		   the screen (and the card's +-2040 px range); was refused, so near powerups / explosions vanished */
+		int win[4];
+		double vx0, vy0, vx1, vy1;
+		qp_face_window(win);
+		vx0 = x0 > win[0] ? x0 : win[0]; vy0 = y0 > win[1] ? y0 : win[1];
+		vx1 = x1 < win[2] ? x1 : win[2]; vy1 = y1 < win[3] ? y1 : win[3];
+		if (vx1 <= vx0 || vy1 <= vy0) return;	/* nothing of it in the window */
+		if (vx0 > x0 + 0.5 || vy0 > y0 + 0.5 || vx1 < x1 - 0.5 || vy1 < y1 - 0.5) {
+			/* the visible part: the stepped form walks that part of the level at a power-of-two size */
+			double fu0 = (vx0 - x0) / (x1 - x0), fu1 = (vx1 - x0) / (x1 - x0), fv0 = (vy0 - y0) / (y1 - y0), fv1 = (vy1 - y0) / (y1 - y0), du, dv;
+			int lw, lh, W, H, sh;
+			for (i = 0; i + 1 < s->nl && (s->w >> (i + 1)) * (fu1 - fu0) >= (vx1 - vx0) * 0.5 * 0.71 && (s->h >> (i + 1)) * (fv1 - fv0) >= (vy1 - vy0) * 0.5 * 0.71; i++) ;
+			lw = s->w >> i; lh = s->h >> i;
+			W = pow2_up((int)ceil(lw * (fu1 - fu0)), 256); H = pow2_up((int)ceil(lh * (fv1 - fv0)), 256);
+			for (sh = 0; (1 << sh) < lw; sh++) ;
+			du = lw * (fu1 - fu0) / W; dv = lh * (fv1 - fv0) / H;
+			memset(&r, 0, sizeof(r));
+			r.w = W; r.h = H;
+			r.uvtex = s->lv[i]; r.sh = sh; r.um = lw - 1; r.vm = lh - 1;
+			r.u0 = (int)((fu0 * lw + 0.5 * du) * 65536.0); r.ux = (int)(du * 65536.0);
+			r.v0 = (int)((fv0 * lh + 0.5 * dv) * 65536.0); r.vy = (int)(dv * 65536.0);
+			r.pal = Raw555; r.cut = 1;	/* light 0: pal row 0 is Raw555 itself */
+			x0 = vx0; y0 = vy0; x1 = vx1; y1 = vy1;
+			qp_spr_clipped++;
+		} else {
+			for (i = 0; i + 1 < s->nl && (s->w >> (i + 1)) >= (x1 - x0) * 0.5 * 0.71 && (s->h >> (i + 1)) >= (y1 - y0) * 0.5 * 0.71; i++) ;	/* level: density 0.5, nearest */
+			memset(&r, 0, sizeof(r));
+			r.w = s->w >> i; r.h = s->h >> i;
+			r.ix = s->lv[i]; r.ixpitch = r.w; r.sx = 1; r.pal = Raw555; r.cut = 1;	/* coloured while streaming */
+		}
+	}
 	p[0][0] = (float)x0; p[0][1] = (float)y0;	/* TL */
 	p[1][0] = (float)x0; p[1][1] = (float)y1;	/* BL */
 	p[2][0] = (float)x1; p[2][1] = (float)y0;	/* TR */
 	p[3][0] = (float)x1; p[3][1] = (float)y1;	/* BR */
-	qp_face_clip_canvas();
 	nvd_patch(&r, (const float (*)[2])p, 4, 1);
 	qp_spr_total++; qp_spr_texels += (double)r.w * r.h;
 }

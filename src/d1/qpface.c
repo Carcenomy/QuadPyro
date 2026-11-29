@@ -51,6 +51,7 @@ double qp_fp[6], fp_last;
 long qp_face_evicted;	/* whole run: texture copies replaced (cache full) */
 long qp_face_total, qp_face_built, qp_face_copied, qp_face_dropped, qp_face_trims, qp_face_tiny;	/* whole run */
 long qp_face_emits, qp_face_splits, qp_face_culled;
+long qp_face_arena_full;	/* whole run: tiny pieces not drawn (this frame's resample arena full) */
 
 /* round to nearest: one FISTP (VC6's (int) / floor() reload the FPU control word: slow on the P5) */
 #if defined(_MSC_VER) && defined(_M_IX86)
@@ -319,6 +320,7 @@ void qp_face_clip_canvas(void)	/* sprites: draw in the whole current canvas, in 
 	set_clip(cx0, cy0, cx1, cy1);
 }
 void qp_face_clip_none(void) { set_clip(0, 0, nvd_width(), nvd_height()); }
+void qp_face_window(int *o) { o[0] = cx0; o[1] = cy0; o[2] = cx1; o[3] = cy1; }	/* the current window (screen px, exclusive) */
 
 /* qpnv.c draws Parallax-clipped polygons (objects) in the whole canvas */
 void qp_face_canvas_clip(void)
@@ -759,7 +761,7 @@ static void tiny_ref(double s0, double s1, double t0, double t1, nvtexref *r)
 		}
 	}
 	memset(r, 0, sizeof(*r));
-	if (narena + TW * TH > ARENA) { r->w = 0; return; }	/* full: the piece is dropped */
+	if (narena + TW * TH > ARENA) { r->w = 0; qp_face_arena_full++; return; }	/* full: the piece is dropped */
 	memcpy(Arena + narena, tiny, TW * TH * sizeof(u16));
 	r->p = Arena + narena; r->pitch = TW; r->w = TW; r->h = TH; r->copy = 1;
 	narena += TW * TH;

@@ -283,6 +283,29 @@ void qp_mark(int b)
 	last = t;
 }
 
+/* drops: anything this frame that was meant to be drawn and was not: patches the device refused (a
+   point outside the card's range, or a size it cannot take), wall / model pieces given up after the
+   deepest split, sprites refused (unknown bitmap or off the card's range), tiny pieces with the
+   resample arena full. Summed per profile window (qpdrop line); the first frames with drops are also
+   saved as screenshots (up to 8, at least 2 s apart; -nvnodropshot: none) so we can see what went. */
+extern long qp_face_dropped, qp_spr_refused, qp_face_arena_full;
+static long dw_oor, dw_dropped, dw_spr, dw_arena, dw_frames, drop_shots = -1;
+static void drop_check(long oor)
+{
+	static long l_dropped, l_spr, l_arena;
+	static int last_shot = -1000;
+	long d = qp_face_dropped - l_dropped, s = qp_spr_refused - l_spr, a = qp_face_arena_full - l_arena;
+	l_dropped = qp_face_dropped; l_spr = qp_spr_refused; l_arena = qp_face_arena_full;
+	if (!oor && !d && !s && !a) return;
+	dw_oor += oor; dw_dropped += d; dw_spr += s; dw_arena += a; dw_frames++;
+	if (drop_shots < 0) drop_shots = FindArg("-nvnodropshot") ? 0 : 8;
+	if (drop_shots > 0 && nv_frame - last_shot > 70 && !qp_timedemo_on) {
+		drop_shots--; last_shot = nv_frame;
+		fprintf(stderr, "qpdrop: frame %d: refused_patches %ld face_pieces_dropped %ld sprites_refused %ld arena_full %ld -> screenshot \n", nv_frame, oor, d, s, a);
+		shot(nv_frame);
+	}
+}
+
 /* play profile: one line every ~2 s of 3D frames (d1err.log), per-frame averages over that window */
 extern double qp_face_cyc, qp_ov_cyc, qp_spr_texels;	/* qpface.c, qpover.c */
 extern long qp_spr_total, qp_obj_polys, qp_face_copied;
@@ -330,6 +353,10 @@ static void prof_frame(void)
 				(nvd_expand_cyc - bex) * k, nvd_expand_time ? " (expandtime on)" : "", "\n");
 			for (i = 0; i < 5; i++) bm[i] = qp_mark_cyc[i];
 			bfr = nvd_fifo_reads; bff = nvd_fifo_full; bfs = nvd_fifo_spins; bfb = nvd_fifo_bytes; bdw = nvd_texdw; bex = nvd_expand_cyc;
+		}
+		if (dw_frames) {
+			fprintf(stderr, "qpdrop: frame %d | window: frames_with_drops %ld refused_patches %ld face_pieces_dropped %ld sprites_refused %ld arena_full %ld\n", nv_frame, dw_frames, dw_oor, dw_dropped, dw_spr, dw_arena);
+			dw_frames = dw_oor = dw_dropped = dw_spr = dw_arena = 0;
 		}
 		{	/* third line: input to screen (see lat_track) */
 			double c2ms = mhz > 0 ? 1.0 / (mhz * 1000.0) : 0.0, avg = lat_n ? lat_sum / lat_n * c2ms : 0.0, fr_ms = secs * 1000.0 / n;
@@ -395,6 +422,7 @@ void qp_nv_frame(void)
 	qp_nv_wait_total += nvd_wait_ms();
 	prof_frame();
 	qp_nv_qp += Nvd.qpatches; qp_nv_bp += Nvd.bpatches; qp_nv_texels += Nvd.texels; qp_nv_oor += Nvd.oor; qp_nv_submit_cyc += Nvd.submit_cyc; qp_nv_fill += Nvd.fillpx;
+	drop_check(Nvd.oor);
 	qp_face_newframe();	/* this frame's waits on the card (previous flip's vblank, queue) */
 	nvd_begin_frame();	/* resets the device's per-frame wait */	density_adapt();
 }
