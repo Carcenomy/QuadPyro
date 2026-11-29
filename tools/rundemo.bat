@@ -15,15 +15,15 @@ if not exist DESCENT.HOG goto nodata
 if not exist DESCENT.PIG goto nodata
 echo demo %1 run 1: with sound>> timedemo.log
 echo QuadPyro demo %1 (1 of 3): with sound ...
-start /w d1nv1.exe -timedemo %1.DEM -nvprof -nvdensity 0.5
+start /w quadpyro.exe -timedemo %1.DEM -nvprof -nvdensity 0.5
 copy /y d1err.log d1err_demo1.log >nul
 echo demo %1 run 2: no sound>> timedemo.log
 echo QuadPyro demo %1 (2 of 3): no sound ...
-start /w d1nv1.exe -nosound -nomusic -timedemo %1.DEM -nvprof -nvdensity 0.5
+start /w quadpyro.exe -nosound -nomusic -timedemo %1.DEM -nvprof -nvdensity 0.5
 copy /y d1err.log d1err_demo2.log >nul
 echo demo %1 run 3: no sound, -nvexpandtime>> timedemo.log
 echo QuadPyro demo %1 (3 of 3): no sound, texel loops timed ...
-start /w d1nv1.exe -nosound -nomusic -timedemo %1.DEM -nvprof -nvdensity 0.5 -nvexpandtime
+start /w quadpyro.exe -nosound -nomusic -timedemo %1.DEM -nvprof -nvdensity 0.5 -nvexpandtime
 copy /y d1err.log d1err_demo3.log >nul
 echo Done. Please send back timedemo.log and d1err_demo1..3.log (and %1.DEM, so I can replay it in SIM).
 pause

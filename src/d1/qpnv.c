@@ -94,6 +94,7 @@ HWND qp_main_window(void)
 	memset(&wc, 0, sizeof(wc));
 	wc.lpfnWndProc = nv_wndproc; wc.hInstance = GetModuleHandle(NULL); wc.lpszClassName = "QuadPyroD1";
 	wc.hbrBackground = NULL;
+	wc.hIcon = LoadIconA(wc.hInstance, MAKEINTRESOURCEA(1));	/* res/quadpyro.rc: taskbar, Alt-Tab */
 	RegisterClassA(&wc);
 #ifdef QP_NV1
 	nv_wnd = CreateWindowA("QuadPyroD1", "QuadPyro Descent", WS_POPUP | WS_VISIBLE, 0, 0, 640, 480, NULL, NULL, wc.hInstance, NULL);

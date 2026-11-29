@@ -20,6 +20,9 @@ def main():
     if failed:
         print('d1link: last d1port build failed (%s): not linking' % ', '.join(f for f, _ in failed))
         return 1
+    rc = make_res()
+    if rc:
+        return rc
     rc = link_one('d1game', [], LIBS)	# console: headless runs on the build PC print their notes
     if rc == 0:	# GUI subsystem (no DOS box); main() still the entry, notes go to d1err.log
         rc = link_one('d1nv1', ['nvdev', 'qpnv'], LIBS + ['advapi32.lib', 'ddraw.lib', 'nvw32ms.lib', 'nvvmms.lib', 'nvlib.lib'],
@@ -29,12 +32,23 @@ def main():
     return rc
 
 
+def make_res():
+    """out/quadpyro.res from res/quadpyro.rc (the icon), linked into every exe"""
+    env = d1port.vc6_env()
+    rcexe = os.path.join(os.path.dirname(env['QP_CL']), '..', '..', 'Common', 'MSDev98', 'Bin', 'rc.exe')
+    p = subprocess.run([rcexe, '/fo', os.path.join(d1port.OUT, 'quadpyro.res'), os.path.join(d1port.ROOT, 'res', 'quadpyro.rc')],
+                       cwd=os.path.join(d1port.ROOT, 'res'), env=env, capture_output=True, text=True, errors='replace')
+    if p.returncode:
+        print('rc: failed: ' + p.stdout + p.stderr)
+    return p.returncode
+
+
 def link_makesow():
     """makesow.exe: Win32 console tool, src/makesow.c + the game's baker (src/sowbake.c)"""
     env = d1port.vc6_env()
     out = d1port.OUT
     link = os.path.join(os.path.dirname(env['QP_CL']), 'link.exe')
-    objs = [os.path.join(out, 'makesowobj', 'makesow.obj'), os.path.join(d1port.OBJ, 'OURS', 'sowbake.obj')]
+    objs = [os.path.join(out, 'makesowobj', 'makesow.obj'), os.path.join(d1port.OBJ, 'OURS', 'sowbake.obj'), os.path.join(out, 'quadpyro.res')]
     p = subprocess.run([link, '/nologo', '/subsystem:console', '/out:' + os.path.join(out, 'makesow.exe')] + objs + ['kernel32.lib', 'user32.lib'],
                        cwd=out, env=env, capture_output=True, text=True, errors='replace')
     text = p.stdout + p.stderr
@@ -52,6 +66,7 @@ def link_one(name, swap, libs, sub=('/subsystem:console',)):
     objs = [o for o in sorted(glob.glob(os.path.join(d1port.OBJ, '*', '*.obj')))
             if not (os.path.basename(os.path.dirname(o)) == 'OURS' and os.path.splitext(os.path.basename(o))[0] in swap)]
     objs += [os.path.join(out, 'd1objnv', n + '.obj') for n in swap]
+    objs.append(os.path.join(out, 'quadpyro.res'))
     rsp = os.path.join(out, name + '.rsp')
     open(rsp, 'w').write('\n'.join('"%s"' % o for o in objs))
     link = os.path.join(os.path.dirname(env['QP_CL']), 'link.exe')

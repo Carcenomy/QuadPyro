@@ -10,11 +10,11 @@ if not exist DESCENT.HOG goto nodata
 if not exist DESCENT.PIG goto nodata
 echo robots %1 run 1: as now (qpprof4: where robot time goes)>> timedemo.log
 echo QuadPyro robots %1 (1 of 2): as now (qpprof4: where robot time goes) ...
-start /w d1nv1.exe -nosound -nomusic -timedemo %1.DEM -nvprof -nvdensity 0.5 
+start /w quadpyro.exe -nosound -nomusic -timedemo %1.DEM -nvprof -nvdensity 0.5 
 copy /y d1err.log d1err_r_base.log >nul
 echo robots %1 run 2: patch object kept selected>> timedemo.log
 echo QuadPyro robots %1 (2 of 2): patch object kept selected ...
-start /w d1nv1.exe -nosound -nomusic -timedemo %1.DEM -nvprof -nvdensity 0.5 -nvobjcache
+start /w quadpyro.exe -nosound -nomusic -timedemo %1.DEM -nvprof -nvdensity 0.5 -nvobjcache
 copy /y d1err.log d1err_r_objcache.log >nul
 echo Done. Please send back timedemo.log and d1err_r_*.log.
 pause

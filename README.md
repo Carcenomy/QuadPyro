@@ -14,7 +14,7 @@ Sibling of quadbuild; meant to end up in the FirstWave NV1 test suite.
 
 ## Game files
 
-Put your own Descent 1.4 or 1.5 (registered) `DESCENT.HOG` and `DESCENT.PIG` next to `d1nv1.exe`.
+Put your own Descent 1.4 or 1.5 (registered) `DESCENT.HOG` and `DESCENT.PIG` next to `QUADPYRO.EXE` (built as `out\d1nv1.exe`; `tools\stage.bat` names it).
 If either is missing, the game says so in a message box and stops.
 
 `DESCENT.SOW` holds QuadPyro's render-only model changes (rounded barrels, muzzles, missile noses;

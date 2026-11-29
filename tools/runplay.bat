@@ -10,7 +10,7 @@ rem Extra arguments go to the game (runplayn.bat: no sound; runplayx.bat: -nvexp
 rem Win95 COMMAND.COM: no ( ) blocks.
 if not exist DESCENT.HOG goto nodata
 if not exist DESCENT.PIG goto nodata
-start /w d1nv1.exe %1 %2 %3 %4
+start /w quadpyro.exe %1 %2 %3 %4
 echo Done. d1err.log has the notes.
 pause
 goto end
