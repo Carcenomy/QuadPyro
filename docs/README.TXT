@@ -8,12 +8,14 @@ You need
 --------
 - Windows 95 with an NV1 card and its driver, desktop at 640x480 in
   16-bit colour.
-- Your own Descent 1.4 or 1.5 (registered) game files. Copy these two
-  into this folder:
-      DESCENT.HOG
-      DESCENT.PIG
-  QuadPyro does not include them. If either is missing, the game says so
-  and stops.
+- Your own Descent 1.4 or 1.5 (registered) game files, from your Descent
+  folder (CD install or a digital copy). Copy these three here:
+      DESCENT.HOG   levels, sounds, palettes   } the game will not start
+      DESCENT.PIG   textures and models        } without these two
+      DESCENT.DEM   the demo: the main menu plays it when left alone,
+                    and it is the stock timedemo for benchmarking.
+                    Without it the menu just sits there, music looping.
+  QuadPyro does not include them.
 
 Files
 -----
@@ -27,16 +29,31 @@ line per timedemo), and Descent's own player and config files.
 
 Playing
 -------
-Parallax's keys: arrows or keypad turn, A / Z forward and back, Ctrl fires
-primary, Space secondary, F1 help, Esc the menu. Sound effects go through
-DirectSound, music through the Windows MIDI mapper. For a mouse or
-joystick, pick it in Options / Controls. F5 in flight records a demo
-(F5 again stops it; give it a name of up to 8 letters, e.g. ROUTE1).
+Default controls (new pilots; change them in Options / Controls):
+  W / S                 accelerate / reverse
+  A / D                 slide left / right
+  Space / C             slide up / down
+  Q / E                 bank left / right
+  arrows or keypad      pitch and turn (keypad 1 3 7 9 - + slide/bank too)
+  mouse                 pitch and turn
+  left mouse, Ctrl      fire primary
+  right mouse           fire secondary
+  F  flare   B  bomb   R  rear view   Tab  automap   Alt  slide (hold)
+  1-5 / 6-0             pick primary / secondary weapon
+  F1 help   Esc menu   F5 record a demo (F5 again stops; name it, e.g.
+                       ROUTE1, and it lands here as ROUTE1.DEM)
+A joystick works too: pick it in Options / Controls. Sound effects go
+through DirectSound, music through the Windows MIDI mapper.
 
-Network games: IPX, as with DOS Descent 1.5, which QuadPyro plays
-against. Install Win95's "IPX/SPX-compatible Protocol" (Control Panel,
-Network) and give every machine the same frame type (its Advanced tab).
-The IPX address is the first "qpipx:" line in d1err.log.
+Network games: IPX only, as with DOS Descent 1.5, which QuadPyro plays
+against (tested: QuadPyro joining a DOS Descent 1.5 game). Install
+Win95's "IPX/SPX-compatible Protocol" (Control Panel, Network) and give
+every machine the same frame type (its Advanced tab). The IPX address is
+the first "qpipx:" line in d1err.log.
+
+Modem and serial games: NOT SUPPORTED, untested. Parallax's source release
+left out the serial library, so the menus are there but nothing is
+behind them.
 
 Options
 -------
@@ -100,7 +117,7 @@ Developers' switches (A/B tests, mostly no longer useful):
 
 The test runs we used on Wub
 ----------------------------
-Stock demo (DESCENT.DEM from your Descent folder):
+Stock demo (DESCENT.DEM from your Descent folder, the benchmark):
   QUADPYRO -nosound -nomusic -timedemo DESCENT.DEM -nvdensity 0.35
   ... -nvfaceprof              wall-path timings
   ... -nvnosubmit -nvfaceprof  CPU only

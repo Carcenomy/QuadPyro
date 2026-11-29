@@ -15,13 +15,25 @@ colour. Developed and tested on a Pentium 200 MMX ("Wub").
 ## Playing
 
 1. Get `QUADPYRO.EXE` (Releases, or build it: below).
-2. Put your own Descent 1.4 or 1.5 (registered) `DESCENT.HOG` and `DESCENT.PIG` beside it.
-   QuadPyro includes no game data; if either file is missing it says so and stops.
+2. Copy from your own Descent 1.4 or 1.5 (registered) folder, CD install or digital copy:
+   - `DESCENT.HOG` and `DESCENT.PIG`: required (without either, the game says so and stops);
+   - `DESCENT.DEM`: the demo the main menu plays when left alone, and the stock timedemo to
+     benchmark against. Without it the menu just sits there with the music looping.
+
+   QuadPyro includes no game data.
 3. Run it. On first start it makes `DESCENT.SOW` (its model rounding, worked out from your PIG; a
    few seconds on a P200).
 
-Keys, options (Parallax's and ours), network setup, the timedemo runs we used and what the log
-lines mean: [`docs/README.TXT`](docs/README.TXT), shipped beside the exe as README.TXT.
+Default keys: **W / S** accelerate and reverse, **A / D** slide left and right, **Space / C** slide
+up and down, **Q / E** bank, mouse or arrows to aim, left mouse or Ctrl fires primary, right mouse
+fires secondary. Rebind in Options / Controls.
+
+Multiplayer: **IPX only** (tested: QuadPyro joining a DOS Descent 1.5 game). **Modem and serial
+are not supported**: Parallax's source release left out the serial library, so those menus have
+nothing behind them.
+
+Every key, option (Parallax's and ours), the network setup, the timedemo runs we used and what the
+log lines mean: [`docs/README.TXT`](docs/README.TXT), shipped beside the exe as README.TXT.
 
 ## Building
 
