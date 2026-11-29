@@ -19,7 +19,8 @@ Files
 QUADPYRO.EXE  The game. Parallax's keys and menus.
 MAKESOW.EXE   Optional. The game makes DESCENT.SOW (its rounded barrels,
               muzzles and missile noses, worked out from your DESCENT.PIG)
-              by itself the first time it starts. MAKESOW does the same
+              by itself the first time it starts (a few
+              seconds). MAKESOW does the same
               by hand: MAKESOW [game folder].
 README.TXT    This file.
 
