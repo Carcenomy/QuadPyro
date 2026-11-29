@@ -11,7 +11,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import d1port  # noqa: E402
 
-LIBS = ['kernel32.lib', 'user32.lib', 'gdi32.lib', 'winmm.lib', 'dsound.lib', 'dinput.lib', 'dxguid.lib']
+LIBS = ['kernel32.lib', 'user32.lib', 'gdi32.lib', 'winmm.lib', 'dsound.lib', 'dinput.lib', 'dxguid.lib', 'wsock32.lib']
 
 
 def main():

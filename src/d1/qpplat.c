@@ -109,19 +109,7 @@ int dpmi_modify_selector_limit(unsigned short sel, int size) { (void)sel; (void)
 int dpmi_modify_selector_base(unsigned short sel, void *a) { (void)sel; (void)a; return 1; }
 void dpmi_real_int386x(unsigned char intno, void *rregs) { fprintf(stderr, "qpplat: dpmi_real_int386x(0x%02x) ignored\n", intno); (void)rregs; }
 
-/* ---- IPX: not installed (INFERNO.C: 3 = "no network", network disabled) ---- */
-int ipx_init(int socket_number, int show_address) { (void)socket_number; (void)show_address; return 3; }
-int ipx_change_default_socket(unsigned short s) { (void)s; return -1; }
-int ipx_get_packet_data(unsigned char *d) { (void)d; return 0; }
-static unsigned char ipx_zero[10];
-unsigned char *ipx_get_my_local_address(void) { return ipx_zero; }
-unsigned char *ipx_get_my_server_address(void) { return ipx_zero; }
-void ipx_get_local_target(unsigned char *s, unsigned char *n, unsigned char *t) { (void)s; (void)n; memset(t, 0, 6); }
-void ipx_send_broadcast_packet_data(unsigned char *d, int n) { (void)d; (void)n; }
-void ipx_send_packet_data(unsigned char *d, int n, unsigned char *a, unsigned char *b, unsigned char *c) { (void)d; (void)n; (void)a; (void)b; (void)c; }
-void ipx_send_internetwork_packet_data(unsigned char *d, int n, unsigned char *s, unsigned char *a) { (void)d; (void)n; (void)s; (void)a; }
-void ipx_read_user_file(char *f) { (void)f; }
-void ipx_read_network_file(char *f) { (void)f; }
+/* ---- IPX: src/d1/qpipx.c (Winsock IPX) ---- */
 
 /* ---- DOS drive services ---- */
 struct qp_diskfree { unsigned total_clusters, avail_clusters, sectors_per_cluster, bytes_per_sector; };
