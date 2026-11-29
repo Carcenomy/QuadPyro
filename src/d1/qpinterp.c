@@ -124,6 +124,8 @@ static g3s_point rod_top_p, rod_bot_p;
    -nvmodelsmall N   model textures cut to N x N (default 16; box-averaged colours)
    Glowing panels (robot eyes, thrusters) and see-through textures keep their own texture. */
 int qp_model_flat_px = -1, qp_model_small;
+double qp_model_cyc, qp_model_rot_cyc;	/* qpprof4: whole C-interpreter model draws, their point rotations */
+double nvd_rdtsc(void);
 long qp_model_flat_polys, qp_model_small_polys;
 static int model_flat_now;	/* this model is drawn flat */
 grs_bitmap *rle_expand_texture(grs_bitmap *bm);
@@ -248,14 +250,18 @@ static void run(unsigned char *p, int depth)
 		case 1: {	/* defpoints */
 			int n = W(p, 2), i;
 			vms_vector *v = VP(p, 4);
+			double t = nvd_rdtsc();
 			for (i = 0; i < n; i++) g3_rotate_point(&Interp_point_list[i], &v[i]);
+			qp_model_rot_cyc += nvd_rdtsc() - t;
 			p += 4 + n * 12;
 			break;
 		}
 		case 7: {	/* defpoints with a starting point number */
 			int n = W(p, 2), s = W(p, 4), i;
 			vms_vector *v = VP(p, 8);
+			double t = nvd_rdtsc();
 			for (i = 0; i < n; i++) g3_rotate_point(&Interp_point_list[s + i], &v[i]);
+			qp_model_rot_cyc += nvd_rdtsc() - t;
 			p += 8 + n * 12;
 			break;
 		}
@@ -357,7 +363,11 @@ bool g3_draw_polygon_model(void *model_ptr, grs_bitmap **model_bitmaps, vms_angv
 	glow_num = -1;
 	qp_interp_model = (const unsigned char *)model_ptr;
 	model_flat_now = qp_model_flat_px >= 0 && qp_nv_is_up() && model_screen_px((const unsigned char *)model_ptr) < qp_model_flat_px;
-	run((unsigned char *)model_ptr, 0);
+	{
+		double t = nvd_rdtsc();
+		run((unsigned char *)model_ptr, 0);
+		qp_model_cyc += nvd_rdtsc() - t;
+	}
 	qp_interp_poly = NULL;
 	qp_interp_models++;
 	return 1;

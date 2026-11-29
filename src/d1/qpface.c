@@ -1160,6 +1160,8 @@ void qp_face_flush(void)
 int qp_obj_on = 1;
 long qp_obj_polys, qp_obj_patches, qp_obj_refused, qp_obj_q, qp_obj_b;
 double qp_obj_texels, qp_obj_cyc, qp_obj_sub_cyc, qp_obj_tx, qp_obj_fill;	/* robots: CPU (incl. draw calls), draw calls, texels, fill */
+double qp_obj_pre_cyc, qp_obj_setup_cyc, qp_obj_fastp_cyc, qp_obj_slow_cyc;	/* robot path stages (qpprof4) */
+long qp_obj_slow_n;
 static fface ObjF;
 
 /* Robot pieces are mostly small: project the 4 corners only and, when perspective moves no edge or
@@ -1217,7 +1219,7 @@ static void obj_piece(const g3s_point *a, const g3s_point *b, const g3s_point *c
 	   clipper interpolates x, y, z for the points it adds. */
 	const g3s_point *q[4];
 	v3 cv[4];
-	double su, sv, lu, lv;
+	double su, sv, lu, lv, piece_t0 = nvd_rdtsc();
 	int k;
 	q[0] = a; q[1] = b; q[2] = c; q[3] = d;	/* TL, TR, BR, BL */
 	for (k = 0; k < 4; k++) {
@@ -1235,7 +1237,13 @@ static void obj_piece(const g3s_point *a, const g3s_point *b, const g3s_point *c
 	F = &ObjF;
 	{
 		long e0 = qp_face_emits;
-		if (!obj_fast(cv)) { set_flat_M(cv); memcpy(lclip, tri_clip, sizeof(lclip)); emit(cv, 0, 1, 0, 1, 0); }
+		double t1 = nvd_rdtsc(), t2;
+		qp_obj_setup_cyc += t1 - piece_t0;
+		if (!obj_fast(cv)) {
+			t2 = nvd_rdtsc(); qp_obj_fastp_cyc += t2 - t1;
+			set_flat_M(cv); memcpy(lclip, tri_clip, sizeof(lclip)); emit(cv, 0, 1, 0, 1, 0);
+			qp_obj_slow_cyc += nvd_rdtsc() - t2; qp_obj_slow_n++;
+		} else qp_obj_fastp_cyc += nvd_rdtsc() - t1;
 		qp_obj_patches += qp_face_emits - e0;	/* pieces considered (splits included) */
 	}
 }
@@ -1322,6 +1330,7 @@ int qp_obj_poly(grs_bitmap *bm, int n, g3s_point **v)
 	qp_face_canvas_clip();
 	memcpy(lclip, tri_clip, sizeof(lclip));
 	set_clip(lclip[0], lclip[1], lclip[2], lclip[3]);
+	qp_obj_pre_cyc += nvd_rdtsc() - t0;
 	for (k = 1; k + 2 < n; k += 2) obj_piece(v[0], v[k], v[k + 1], v[k + 2]);
 	if (k + 1 < n) obj_piece(v[0], v[k], v[k + 1], v[k + 1]);
 	qp_obj_polys++;

@@ -138,6 +138,7 @@ static void nv_open(void)
 	if ((t = FindArg("-nvcurvedeg")) != 0 && Args[t + 1]) qp_face_set_curve_deg(atof(Args[t + 1]));
 	if ((t = FindArg("-nvshot")) != 0 && Args[t + 1]) shot_parse(Args[t + 1]);
 	if (FindArg("-nvexpandtime")) nvd_expand_time = 1;
+	if (FindArg("-nvobjcache")) { extern int nvd_obj_cache; nvd_obj_cache = 1; }	/* skip re-selecting the same patch object */
 	nvd_old_loops = 1;	/* 163134 on Wub: the row loop was slower (expand 23.3 ms vs 17.8): the old loop again */
 	if (FindArg("-nvnewloops")) nvd_old_loops = 0;	/* the row loop (stream_uv), for timing */
 	if ((t = FindArg("-nvmodelflat")) != 0) qp_model_flat_px = Args[t + 1] && Args[t + 1][0] != '-' ? (!strcmp(Args[t + 1], "all") ? 1 << 30 : atoi(Args[t + 1])) : 24;
@@ -384,6 +385,22 @@ static void prof_frame(void)
 				(nvd_expand_cyc - bex) * k, nvd_expand_time ? " (expandtime on)" : "", "\n");
 			for (i = 0; i < 5; i++) bm[i] = qp_mark_cyc[i];
 			bfr = nvd_fifo_reads; bff = nvd_fifo_full; bfs = nvd_fifo_spins; bfb = nvd_fifo_bytes; bdw = nvd_texdw; bex = nvd_expand_cyc;
+		}
+		{	/* fourth line: where robot time goes (models through the C interpreter) */
+			extern double qp_model_cyc, qp_model_rot_cyc, qp_obj_pre_cyc, qp_obj_setup_cyc, qp_obj_fastp_cyc, qp_obj_slow_cyc, qp_obj_cyc, qp_obj_sub_cyc;
+			extern long qp_obj_fast_n, qp_obj_slow_n, qp_interp_polys, qp_obj_polys;
+			static double b[8];
+			static long bf, bs, bip, bop;
+			double k = mhz > 0 ? 1.0 / (mhz * 1000.0) / n : 0.0;
+			double v[8];
+			int i;
+			v[0] = qp_model_cyc; v[1] = qp_model_rot_cyc; v[2] = qp_obj_cyc; v[3] = qp_obj_pre_cyc; v[4] = qp_obj_setup_cyc; v[5] = qp_obj_fastp_cyc; v[6] = qp_obj_slow_cyc; v[7] = qp_obj_sub_cyc;
+			fprintf(stderr, "qpprof4: frame %d | per frame: models_ms %.2f rotate_ms %.2f ours_ms %.2f (pre %.2f piece_setup %.2f fast %.2f slow %.2f, sending %.2f) parallax_ms %.2f | polys_drawn %.1f polys_to_us %.1f pieces_fast %.1f pieces_slow %.1f\n",
+				nv_frame, (v[0] - b[0]) * k, (v[1] - b[1]) * k, (v[2] - b[2]) * k, (v[3] - b[3]) * k, (v[4] - b[4]) * k, (v[5] - b[5]) * k, (v[6] - b[6]) * k, (v[7] - b[7]) * k,
+				((v[0] - b[0]) - (v[1] - b[1]) - (v[2] - b[2])) * k,
+				(double)(qp_interp_polys - bip) / n, (double)(qp_obj_polys - bop) / n, (double)(qp_obj_fast_n - bf) / n, (double)(qp_obj_slow_n - bs) / n);
+			for (i = 0; i < 8; i++) b[i] = v[i];
+			bf = qp_obj_fast_n; bs = qp_obj_slow_n; bip = qp_interp_polys; bop = qp_obj_polys;
 		}
 		{	/* the MIDI player's wakes (qpsound.c): each one pauses the game */
 			extern long qp_midi_wakes;
