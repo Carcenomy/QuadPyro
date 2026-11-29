@@ -41,6 +41,11 @@ static const char *Lines[] = {
 	"P200 MMX and one NV1",
 	"who made this even",
 	"remotely possible",
+	"",
+	"TAPE_WORM",
+	"without you, brother,",
+	"this odyssey wouldn't",
+	"have happened either",
 	"", "", "",
 };
 

@@ -82,3 +82,4 @@ Port and NV1 renderer: Carcenomy and Claude (Anthropic). Testing: Carcenomy.
 Thanks to Parallax Software for Descent and its source, Interplay, NVIDIA for the NV1 and its SDK,
 Diamond Multimedia for the Edge 3D, Microsoft for Windows 95 and DirectX, and the D1X-Rebirth team
 for a second pair of eyes. And Wub, our best little buddy, who made this even remotely possible.
+And TAPE_WORM: without you, brother, this odyssey wouldn't have happened either.
