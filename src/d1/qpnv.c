@@ -123,6 +123,8 @@ static void nv_open(void)
 	if (FindArg("-nv2doff")) qp_over_on = 0;
 	if (FindArg("-nv2dnosend")) qp_over_nosend = 1;
 	if (FindArg("-nv2dopaque")) qp_over_opaque = 1;
+	if (FindArg("-nv2dold")) { extern int qp_over_old; qp_over_old = 1; }	/* the 2D layer as in 171251 (palette while streaming, one tile row per patch) */
+	if ((t = FindArg("-nv2dmap")) != 0 && Args[t + 1]) { extern int qp_over_map; qp_over_map = atoi(Args[t + 1]); }
 	if (FindArg("-nvnosprite")) qp_spr_off = 1;
 	if (FindArg("-nvobjflat")) qp_obj_on = 0;
 	if (FindArg("-nvflatwalls")) qp_face_curves = 0;	/* no curved mine sides */

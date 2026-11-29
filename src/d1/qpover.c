@@ -49,6 +49,7 @@ double qp_spr_texels, qp_ov_texels;
 int qp_over_nosend;	/* -nv2dnosend: all 2D-layer work, no patches sent (its CPU cost alone) */
 int qp_over_opaque;	/* -nv2dopaque: tiles over the 3D sent as plain patches (wrong picture; timing the cutout class) */
 int qp_over_on = 1;
+int qp_over_map;	/* -nv2dmap F */
 int qp_over_flashwin;	/* -nv2dflashwin: palette flashes in the 3D window only (static tiles keep the un-flashed
 	   palette and are not resent); default: the whole screen flashes, as on DOS (the cockpit is resent on
 	   frames where the palette changes: ~21k texels) */
@@ -223,20 +224,46 @@ static ubyte all255[NTY][NTX];
 static unsigned version[NTY][NTX], held[2][NTY][NTX];	/* held: the version each NV1 buffer shows (outside the 3D) */
 static int src_ok, last_win[4] = { -1, -1, -1, -1 }, base_sent = -1;
 
-static void draw_run(int tx, int ty, int n, const u16 *pal)
+/* Tiles over the 3D are drawn every frame (the 3D covers them each time), so their texels are kept
+   ready: Conv holds them as ARGB1555 (255 -> transparent), rebuilt only when a tile or the palette
+   changes, and streams as a plain copy. Wub 171251: the layer was 5.7 ms a frame, most of it these
+   tiles' texels coloured through the palette while streaming (that loop is CPU-bound). -nv2dold: as before. */
+static u16 Conv[200][320];
+static unsigned conv_ver[NTY][NTX];
+static int conv_gen[NTY][NTX];
+int qp_over_old;	/* -nv2dold */
+static void conv_tile(int tx, int ty)
+{
+	int x, y;
+	if (conv_ver[ty][tx] == version[ty][tx] && conv_gen[ty][tx] == dac_seen) return;
+	for (y = 0; y < TH; y++) {
+		const ubyte *s = &Src[ty * TH + y][tx * TW];
+		u16 *d = &Conv[ty * TH + y][tx * TW];
+		for (x = 0; x < TW; x++) d[x] = s[x] == 255 ? 0 : (u16)(Raw555[s[x]] | 0x8000);
+	}
+	conv_ver[ty][tx] = version[ty][tx]; conv_gen[ty][tx] = dac_seen;
+}
+/* n tiles across, m tile rows down (powers of two); kind 1: over the 3D (cutout), 2: outside */
+static void draw_run(int tx, int ty, int n, int m, int kind, const u16 *pal)
 {
 	nvtexref r;
 	float p[4][2];
 	double sx = nvd_width() / 320.0, sy = nvd_height() / 200.0;
+	int alpha = !qp_over_opaque, i, j;
 	memset(&r, 0, sizeof(r));
-	r.w = n * TW; r.h = TH;
-	r.ix = &Src[ty * TH][tx * TW]; r.ixpitch = 320; r.sx = 1; r.pal = pal; r.cut = !qp_over_opaque;
+	r.w = n * TW; r.h = m * TH;
+	if (kind == 1 && !qp_over_old && !qp_over_opaque) {
+		for (j = 0; j < m; j++) for (i = 0; i < n; i++) conv_tile(tx + i, ty + j);
+		r.p = &Conv[ty * TH][tx * TW]; r.pitch = 320;
+	} else {
+		r.ix = &Src[ty * TH][tx * TW]; r.ixpitch = 320; r.sx = 1; r.pal = pal; r.cut = alpha;
+	}
 	p[0][0] = (float)(tx * TW * sx); p[0][1] = (float)(ty * TH * sy);
-	p[1][0] = p[0][0]; p[1][1] = (float)((ty + 1) * TH * sy);
+	p[1][0] = p[0][0]; p[1][1] = (float)((ty + m) * TH * sy);
 	p[2][0] = (float)((tx + n) * TW * sx); p[2][1] = p[0][1];
 	p[3][0] = p[2][0]; p[3][1] = p[1][1];
-	if (!qp_over_nosend) nvd_patch(&r, (const float (*)[2])p, 4, !qp_over_opaque);
-	qp_ov_patches++; qp_ov_texels += (double)r.w * TH;
+	if (!qp_over_nosend) nvd_patch(&r, (const float (*)[2])p, 4, alpha);
+	qp_ov_patches++; qp_ov_texels += (double)r.w * r.h;
 }
 
 /* at the flip, after the 3D (qpnv.c) */
@@ -260,8 +287,10 @@ void qp_overlay(void)
 		if (base_sent != g) { base_sent = g; memset(held, 0xff, sizeof(held)); }
 	}	/* a load or fade: everything again */
 	qp_face_clip_none();
+	{
+	static int K[NTY][NTX];
 	for (ty = 0; ty < NTY; ty++) {
-		int kind[NTX], y0 = ty * TH;
+		int *kind = K[ty], y0 = ty * TH;
 		int rows_in = have3d && y0 < win[3] && y0 + TH > win[1];
 		for (tx = 0; tx < NTX; tx++) {
 			int x0 = tx * TW, y;
@@ -285,19 +314,73 @@ void qp_overlay(void)
 			else kind[tx] = held[b][ty][tx] != version[ty][tx] ? 2 : 0;	/* outside: when this buffer doesn't show it yet */
 			held[b][ty][tx] = version[ty][tx];
 		}
-		for (tx = 0; tx < NTX; ) {	/* runs of one kind, 1/2/4/8/16 tiles */
-			int n = 1;
-			if (!kind[tx]) { tx++; continue; }
+	}
+	/* runs of one kind across (1/2/4/8/16 tiles); the same run in the rows below joins it (2 or 4 rows):
+	   fewer patches (-nv2dold: rows one by one) */
+	for (ty = 0; ty < NTY; ty++) {
+		int *kind = K[ty];
+		for (tx = 0; tx < NTX; ) {
+			int n = 1, m = 1, kd = kind[tx], j, i;
+			if (!kd) { tx++; continue; }
 			while (n < 16 && tx + n * 2 <= NTX) {
-				for (k = n; k < n * 2 && kind[tx + k] == kind[tx]; k++) ;
+				for (k = n; k < n * 2 && kind[tx + k] == kd; k++) ;
 				if (k < n * 2) break;
 				n *= 2;
 			}
-			draw_run(tx, ty, n, kind[tx] == 1 || !qp_over_flashwin ? Raw555 : Base555);
+			if (!qp_over_old)
+				while (m < 4 && ty + m * 2 <= NTY) {	/* rows ty+m .. ty+2m-1 hold this same run */
+					int ok = 1;
+					for (j = m; j < m * 2 && ok; j++) {
+						for (i = 0; i < n && ok; i++) ok = K[ty + j][tx + i] == kd;
+					}
+					if (!ok) break;
+					m *= 2;
+				}
+			for (j = 1; j < m; j++) for (i = 0; i < n; i++) K[ty + j][tx + i] = 0;	/* taken */
+			draw_run(tx, ty, n, m, kd, kd == 1 || !qp_over_flashwin ? Raw555 : Base555);
 			tx += n;
 		}
 	}
+	}
 	src_ok = 1;
+	if (qp_over_map && nv_frame == qp_over_map) {	/* -nv2dmap F: the tile map at frame F (. 3D only, # opaque over the 3D, + cutout over the 3D, o outside) */
+		fprintf(stderr, "qpover: frame %d tile map (window %d,%d-%d,%d):\n", nv_frame, win[0], win[1], win[2], win[3]);
+		for (ty = 0; ty < NTY; ty++) {
+			char line[NTX + 1];
+			for (tx = 0; tx < NTX; tx++) {
+				int x0 = tx * TW, y0 = ty * TH, y, x, any255 = 0, in = have3d && y0 < win[3] && y0 + TH > win[1] && x0 < win[2] && x0 + TW > win[0];
+				for (y = 0; y < TH; y++) for (x = 0; x < TW; x++) any255 |= Src[y0 + y][x0 + x] == 255;
+				line[tx] = !in ? 'o' : all255[ty][tx] ? '.' : any255 ? '+' : '#';
+			}
+			line[NTX] = 0;
+			fprintf(stderr, "  %s\n", line);
+		}
+		{	/* texels over the 3D this frame: as sent (16x8 tiles), per-tile bounding boxes (powers of two), 8x4 and 4x4 tiles */
+			long now = 0, bb = 0, t84 = 0, t44 = 0;
+			int x, y;
+			for (ty = 0; ty < NTY; ty++) for (tx = 0; tx < NTX; tx++) {
+				int x0 = tx * TW, y0 = ty * TH, in = have3d && y0 < win[3] && y0 + TH > win[1] && x0 < win[2] && x0 + TW > win[0];
+				int mx0 = 99, mx1 = -1, my0 = 99, my1 = -1, w, h, a, c;
+				if (!in || all255[ty][tx]) continue;
+				now += TW * TH;
+				for (y = 0; y < TH; y++) for (x = 0; x < TW; x++) if (Src[y0 + y][x0 + x] != 255) { if (x < mx0) mx0 = x; if (x > mx1) mx1 = x; if (y < my0) my0 = y; if (y > my1) my1 = y; }
+				for (w = 2; w < mx1 - mx0 + 1; w <<= 1) ;
+				for (h = 2; h < my1 - my0 + 1; h <<= 1) ;
+				bb += w * h;
+				for (a = 0; a < 2; a++) for (c = 0; c < 2; c++) {
+					int any = 0;
+					for (y = 0; y < 4; y++) for (x = 0; x < 8; x++) if (Src[y0 + c * 4 + y][x0 + a * 8 + x] != 255) any = 1;
+					if (any) t84 += 32;
+				}
+				for (a = 0; a < 4; a++) for (c = 0; c < 2; c++) {
+					int any = 0;
+					for (y = 0; y < 4; y++) for (x = 0; x < 4; x++) if (Src[y0 + c * 4 + y][x0 + a * 4 + x] != 255) any = 1;
+					if (any) t44 += 16;
+				}
+			}
+			fprintf(stderr, "qpover: texels over the 3D: 16x8 tiles %ld, tile bounding boxes %ld, 8x4 tiles %ld, 4x4 tiles %ld\n", now, bb, t84, t44);
+		}
+	}
 	qp_ov_cyc += nvd_rdtsc() - t0;
 }
 

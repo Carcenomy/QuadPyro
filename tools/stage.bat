@@ -32,6 +32,7 @@ copy /y "%~dp0runplayn.bat" "%DST%\" >nul
 copy /y "%~dp0runplayx.bat" "%DST%\" >nul
 copy /y "%~dp0rundemo.bat" "%DST%\" >nul
 copy /y "%~dp0runmodels.bat" "%DST%\" >nul
+copy /y "%~dp0run2d.bat" "%DST%\" >nul
 copy /y "%~dp0runsnd.bat" "%DST%\" >nul
 copy /y "%~dp0runview.bat" "%DST%\" >nul
 rem DESCENT.SOW (render-only model changes) baked from the PIG and tools\descent_sow.txt; derived from
