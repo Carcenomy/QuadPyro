@@ -14,6 +14,10 @@ Force-included into every file: src/d1/qpcompat.h (DOS keywords, REGS/int386 tha
 """
 
 PATCHES = [
+    # ---- the kill matrix (network scores): Parallax's plain prompt, not the one offering Print Screen
+    # (string 552 'Press any key to continue (Print Screen to save screenshot)'; 444 is 'Press any key or
+    # button to continue...'). The user, 2026-11-29: scrub the screenshot text, nothing else.
+    ('MAIN/KMATRIX.C', 'TXT_PRESS_ANY_KEY2', 'TXT_PRESS_ANY_KEY', 2),
     # ---- TICKER: the BIOS tick count at 0x46C (DOS/4GW flat memory) is an access violation on Win32
     # (Wub 185012: ESC in a network game, multi_menu_poll's 1/18 s wait). qp_ticker (qpplat.c): the same
     # 18.2065 Hz count from the Win32 clock. Also NETWORK.C's srand when starting a game, JOYDEFS, the UI.

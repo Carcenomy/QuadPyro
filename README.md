@@ -20,7 +20,7 @@ If either is missing, the game says so in a message box and stops.
 `DESCENT.SOW` holds QuadPyro's render-only model changes (rounded barrels, muzzles, missile noses;
 list in `tools\descent_sow.txt`). It is derived from the PIG, so it is never distributed: the game
 bakes it on its first start (about 3 s on a P200) and again whenever its format changes.
-`makesow.exe` does the same by hand (`makesow GAME_FOLDER`). The C baker (`src\sowbake.c`) and the
+`out\makesow.exe` (not shipped) does the same by hand (`makesow GAME_FOLDER`). The C baker (`src\sowbake.c`) and the
 Python reference (`tools\py\sowbake.py`) write identical files; `tools\stage.bat` checks.
 
 See `docs\formats.md` for verified formats and the scene's data, `docs\plan.md` for the plan.

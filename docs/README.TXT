@@ -17,15 +17,12 @@ You need
 Files
 -----
 QUADPYRO.EXE  The game. Parallax's keys and menus.
-MAKESOW.EXE   Optional. The game makes DESCENT.SOW (its rounded barrels,
-              muzzles and missile noses, worked out from your DESCENT.PIG)
-              by itself the first time it starts (a few
-              seconds). MAKESOW does the same
-              by hand: MAKESOW [game folder].
 README.TXT    This file.
 
-Files the game writes here: DESCENT.SOW, d1err.log (notes, for bug
-reports), and Descent's own player and config files.
+Files the game writes here: DESCENT.SOW (its rounded barrels, muzzles and
+missile noses, worked out from your DESCENT.PIG the first time it starts:
+a few seconds), d1err.log (notes, for bug reports), and Descent's own
+player and config files.
 
 Licence
 -------

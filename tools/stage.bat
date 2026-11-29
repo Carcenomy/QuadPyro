@@ -1,6 +1,6 @@
 @echo off
 rem Stages QuadPyro after tools\d1port.py + tools\d1link.py:
-rem   ..\out\release  what a player gets: QUADPYRO.EXE (the game, built as d1nv1.exe), MAKESOW.EXE, README.TXT
+rem   ..\out\release  what a player gets: QUADPYRO.EXE (the game, built as d1nv1.exe), README.TXT
 rem   ..\out\deploy   the release plus the test scripts still in use, for Wub
 rem                   (quadbuild\tools\deploy.bat quadpyro <this folder>)
 rem Game data (HOG/PIG/DEM) and DESCENT.SOW are never staged: the game bakes DESCENT.SOW on first start.
@@ -22,7 +22,6 @@ if exist "%DST%" rmdir /s /q "%DST%"
 mkdir "%REL%"
 mkdir "%DST%"
 copy /y "%SRC%\d1nv1.exe" "%REL%\QUADPYRO.EXE" >nul
-copy /y "%SRC%\makesow.exe" "%REL%\MAKESOW.EXE" >nul
 copy /y "%~dp0..\docs\README.TXT" "%REL%\README.TXT" >nul
 if errorlevel 1 (
   echo STAGE FAILED: docs\README.TXT
@@ -35,7 +34,7 @@ copy /y "%~dp0runview.bat" "%DST%\" >nul
 copy /y "%~dp0rundemo.bat" "%DST%\" >nul
 copy /y "%~dp0rund1.bat" "%DST%\" >nul
 copy /y "%~dp0runrobots.bat" "%DST%\" >nul
-rem the C baker (in the game and MAKESOW.EXE) must write what the Python reference writes
+rem the C baker (in the game; out\makesow.exe is it alone, not shipped) must write what the Python reference writes
 "%SRC%\makesow.exe" "%~dp0..\..\refs\descent-data" -o "%TEMP%\qp_c.sow" -q >nul
 python -I "%~dp0py\sowbake.py" "%~dp0..\..\refs\descent-data\DESCENT.PIG" "%~dp0descent_sow.txt" "%TEMP%\qp_py.sow" >nul
 fc /b "%TEMP%\qp_c.sow" "%TEMP%\qp_py.sow" >nul
