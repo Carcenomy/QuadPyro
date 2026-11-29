@@ -63,10 +63,78 @@ static void bbox_fill(const float (*p)[2], int n)
 
 /* the indexed + lit form expanded to RGB555 (the simulator draws from this; same arithmetic as the
    NV1's streaming loop) */
-static u16 litbuf[256 * 256];
+/* ---- the stepped form's texel stream, per row the cheapest loop that gives the same texels ----
+   Row light: the fade row is (la + lc y + (lb + ld y) x) >> 16, linear along the row, so when both
+   ends of a row fall in one fade row every texel of the row does (most rows: light changes slowly)
+   and the palette row is fixed for the row: no light arithmetic per texel. Row walk: dV == 0 (the row
+   runs along the bitmap's rows) fixes the source row, dU == 0 fixes the column. Otherwise the general
+   walk with the fixed palette row, and rows whose light crosses a fade row take the general loop.
+   Built in both exes: the NV1 streams it into the FIFO window, the simulator (seq 1) into RAM, so
+   -nvlooptest can check it texel for texel against the old loop. -nvoldloops: the old loop on the NV1. */
+int nvd_old_loops, nvd_loop_test;
+long nvd_rows_fixed_light, nvd_rows_light_varies, nvd_rows_along, nvd_rows_down, nvd_loop_mismatch;
+static int g_dry;
+#ifdef QP_NV1
+static int nv_free(volatile NvSubchannel *subch);
+#define FW2() do { if (avail < 4) { if (g_dry || seq) avail = 124; else { avail = nv_free((volatile NvSubchannel *)subch); nvd_fifo_reads++; nvd_fifo_bytes += avail; \
+	if (avail < 4) { nvd_fifo_full++; do { avail = nv_free((volatile NvSubchannel *)subch); nvd_fifo_spins++; } while (avail < 4); } } } } while (0)
+#else
+#define FW2() do { if (avail < 4) avail = 124; } while (0)
+#endif
+#define CHUNK(BODY) while (n > 0) { int k, i; FW2(); k = avail >> 2; if (k > n) k = n; if (k > 27) k = 27; \
+	for (i = 0; i < k; i++) { BODY } n -= k; avail -= k * 4; if (seq) color += k; }
+#define CUTC(pr, a) ((a) == 255 ? 0u : (unsigned)((pr)[a] | 0x8000))
+/* two texels (a, b) of the row and the walk on; per row kind */
+#define F_ALONG unsigned a = rb[(U >> 16) & um]; unsigned b = rb[((U + dU) >> 16) & um]; U += dU2;
+#define F_DOWN unsigned a = cb[((V >> 16) & vm) << sh]; unsigned b = cb[(((V + dV) >> 16) & vm) << sh]; V += dV2;
+#define F_GEN unsigned a = bm[(((V >> 16) & vm) << sh) | ((U >> 16) & um)]; unsigned b = bm[((((V + dV) >> 16) & vm) << sh) | (((U + dU) >> 16) & um)]; U += dU2; V += dV2;
+/* colour: fixed fade row pr */
+#define C_FIX color[i] = cut ? (CUTC(pr, a) | (CUTC(pr, b) << 16)) : ((unsigned)pr[a] | ((unsigned)pr[b] << 16));
+/* colour: fade row changing along the row: pr holds for texels before nb; a pair reaching nb takes each
+   texel's own row (the old arithmetic) and the next run is found */
+#define C_RUN if (x + 1 < nb) { C_FIX } else { const u16 *p0 = pal + (((l0 + st * x) >> 16) << 8), *p1 = pal + (((l0 + st * (x + 1)) >> 16) << 8); \
+	color[i] = cut ? (CUTC(p0, a) | (CUTC(p1, b) << 16)) : ((unsigned)p0[a] | ((unsigned)p1[b] << 16)); \
+	if (x + 2 < w) { int r = (l0 + st * (x + 2)) >> 16; pr = pal + (r << 8); nb = run_end(l0, st, r, w); } } x += 2;
+static int run_end(int l0, int st, int r, int w)	/* first x past those in fade row r (l0 + st x in row r) */
+{
+	int x;
+	if (st > 0) x = (int)((((__int64)(r + 1) << 16) - l0 + st - 1) / st);
+	else if (st < 0) x = (int)(((__int64)l0 - ((__int64)r << 16) + 1 + (-st) - 1) / (-st));
+	else return w;
+	return x < w ? x : w;
+}
+static void stream_uv(void *subch, volatile unsigned *color, const nvtexref *t, int seq)
+{
+	int avail = 0, y, sh = t->sh, um = t->um, vm = t->vm, cut = t->cut, w = t->w;
+	const u16 *pal = t->pal;
+	const unsigned char *bm = t->uvtex;
+	(void)subch;
+	for (y = 0; y < t->h; y++) {
+		int U = t->u0 + t->uy * y, V = t->v0 + t->vy * y, dU = t->ux + t->uxy * y, dV = t->vx + t->vxy * y;
+		int l0 = t->la + t->lc * y, st = t->lb + t->ld * y;
+		int n = w >> 1, r0 = l0 >> 16, r1 = (l0 + st * (w - 1)) >> 16, dU2 = dU << 1, dV2 = dV << 1, x = 0, nb;
+		const u16 *pr = pal + (r0 << 8);
+		const unsigned char *rb = bm + (((V >> 16) & vm) << sh), *cb = bm + ((U >> 16) & um);
+		if (r0 == r1) {
+			nvd_rows_fixed_light++;
+			if (dV == 0) { nvd_rows_along++; CHUNK(F_ALONG C_FIX) }
+			else if (dU == 0) { nvd_rows_down++; CHUNK(F_DOWN C_FIX) }
+			else CHUNK(F_GEN C_FIX)
+		} else {
+			nvd_rows_light_varies++;
+			nb = run_end(l0, st, r0, w);
+			if (dV == 0) { nvd_rows_along++; CHUNK(F_ALONG C_RUN) }
+			else if (dU == 0) { nvd_rows_down++; CHUNK(F_DOWN C_RUN) }
+			else CHUNK(F_GEN C_RUN)
+		}
+	}
+}
+
+static u16 litbuf[256 * 256], litbuf2[256 * 256];
 static void expand_lit(const nvtexref *t, u16 *d)
 {
 	int x, y;
+	if (t->uvtex && !nvd_old_loops && !nvd_loop_test) { stream_uv(NULL, (volatile unsigned *)d, t, 1); return; }
 	if (t->uvtex) {
 		for (y = 0; y < t->h; y++) {
 			int U = t->u0 + t->uy * y, V = t->v0 + t->vy * y, dU = t->ux + t->uxy * y, dV = t->vx + t->vxy * y;
@@ -238,7 +306,6 @@ static int nv_free(volatile NvSubchannel *subch)
 }
 
 static void nv_wait(volatile NvSubchannel *subch, int bytes) { while (nv_free(subch) < bytes) ; }
-static int g_dry;
 static volatile V032 drybuf[32];
 #define FREE_WAIT() do { if (avail < 4) { if (g_dry) avail = 124; else { avail = nv_free(subch); nvd_fifo_reads++; nvd_fifo_bytes += avail; 	if (avail < 4) { nvd_fifo_full++; do { avail = nv_free(subch); nvd_fifo_spins++; } while (avail < 4); } } } } while (0)
 
@@ -545,7 +612,7 @@ static void nv_texels_uv(volatile NvSubchannel *subch, volatile V032 *color, con
 
 static void nv_texels(volatile NvSubchannel *subch, volatile V032 *color, const nvtexref *t)
 {
-	if (t->uvtex) { nv_texels_uv(subch, color, t); return; }
+	if (t->uvtex) { if (nvd_old_loops) nv_texels_uv(subch, color, t); else stream_uv((void *)subch, (volatile unsigned *)color, t, 0); return; }
 	if (t->map) { nv_texels_map(subch, color, t); return; }
 	if (t->ix) { nv_texels_lit(subch, color, t); return; }
 	{
@@ -822,7 +889,15 @@ static void draw_patch(const nvtexref *t, const float (*pts)[2], int npts, int a
 #endif
 	{	/* the sim's drawing counts as time in draw calls too, so the CPU split matches the NV1 run's */
 		nvtexref e;
-		if (t->ix || t->uvtex) { e = *t; expand_lit(t, litbuf); e.p = litbuf; e.pitch = t->w; e.ix = NULL; e.map = NULL; e.uvtex = NULL; t = &e; }
+		if (t->ix || t->uvtex) {
+			e = *t; expand_lit(t, litbuf);
+			if (nvd_loop_test && t->uvtex) {	/* -nvlooptest: the new loop must give the old loop's texels */
+				int i, n = t->w * t->h;
+				stream_uv(NULL, (volatile unsigned *)litbuf2, t, 1);
+				for (i = 0; i < n; i++) if (litbuf[i] != litbuf2[i]) { nvd_loop_mismatch++; break; }
+			}
+			e.p = litbuf; e.pitch = t->w; e.ix = NULL; e.map = NULL; e.uvtex = NULL; t = &e;
+		}
 		sim_patch(t, pts, npts, alpha);
 	}
 	Nvd.submit_cyc += nvd_rdtsc() - c0;

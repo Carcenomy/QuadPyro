@@ -51,7 +51,7 @@ double qp_fp[6], fp_last;
 long qp_face_evicted;	/* whole run: texture copies replaced (cache full) */
 long qp_face_total, qp_face_built, qp_face_copied, qp_face_dropped, qp_face_trims, qp_face_tiny;	/* whole run */
 long qp_face_emits, qp_face_splits, qp_face_culled;
-long qp_face_arena_full;	/* whole run: tiny pieces not drawn (this frame's resample arena full) */
+long qp_face_arena_full, qp_face_near_pinned;	/* + slivers at the near plane drawn pinned (were dropped) */	/* whole run: tiny pieces not drawn (this frame's resample arena full) */
 
 /* round to nearest: one FISTP (VC6's (int) / floor() reload the FPU control word: slow on the P5) */
 #if defined(_MSC_VER) && defined(_M_IX86)
@@ -877,7 +877,17 @@ static void emit(const v3 *c, double s0, double s1, double t0, double t1, int de
 	}
 	if (!split_s && !split_t) {	/* leaf candidate: must be in front and inside the card's coordinate range */
 		int bad = any_near;
-		if (!bad && M_flat && qp_face_fastgrid) {
+		if (bad && depth >= MAX_FORCE_DEPTH) {	/* the last split of a piece through the near plane: a sliver at
+			   the eye. Drawn with the corners behind pinned to the near plane (project() clamps z) if that
+			   lands in the card's range, not dropped (Wub 151809 / 155455: holes flying into walls) */
+			grid9(s0, s1, t0, t1, g);
+			for (k = 0; k < 9; k++) project(&g[k], p[k]);
+			projected = 1; bad = 0;
+			for (k = 0; k < 9 && !bad; k++)
+				if (p[k][0] < -2000.0f || p[k][0] > 2000.0f || p[k][1] < -2000.0f || p[k][1] > 2000.0f) bad = 1;
+			if (!bad) qp_face_near_pinned++;
+		}
+		if (!bad && !projected && M_flat && qp_face_fastgrid) {
 			/* flat: the grid's points are bilinear midpoints of the corners, and under perspective the
 			   projection of a point a fraction w along A..B in view space is (pA zA (1-w) + pB zB w) /
 			   (zA (1-w) + zB w): exact from the 4 projected corners (the screen map is affine after
@@ -896,7 +906,7 @@ static void emit(const v3 *c, double s0, double s1, double t0, double t1, int de
 			qp_face_fast_leaves++;
 			for (k = 0; k < 9 && !bad; k++)
 				if (p[k][0] < -2000.0f || p[k][0] > 2000.0f || p[k][1] < -2000.0f || p[k][1] > 2000.0f) bad = 1;
-		} else if (!bad) {	/* grid index col * 3 + row: col along s, row along t */
+		} else if (!bad && !projected) {	/* grid index col * 3 + row: col along s, row along t */
 			grid9(s0, s1, t0, t1, g);	/* the face's surface over this leaf's (s, t) range */
 			for (k = 0; k < 9; k++) project(&g[k], p[k]);
 			projected = 1;

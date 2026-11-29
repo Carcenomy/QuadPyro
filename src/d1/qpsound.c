@@ -312,23 +312,36 @@ static int hmp_parse(const unsigned char *d, long len)
 	return n > 0;
 }
 
+/* The player sleeps until the next event is due (at most 20 ms, so a song started or stopped is picked up
+   promptly) instead of waking every 5 ms: each wake pauses the game mid-frame, and the NV1's FIFO holds
+   only ~5 us of work, so the card idles through it (Wub ROUTE1: music on cost ~10% of the frame rate).
+   Events are sent exactly when they were before (same clock, same order). -qpmidipoll: the old 5 ms poll.
+   qp_midi_wakes counts wakes (qpprof4). */
+long qp_midi_wakes;
 static DWORD WINAPI play_proc(LPVOID arg)
 {
 	DWORD t0 = timeGetTime();
-	int i = 0;
+	int i = 0, poll = FindArg("-qpmidipoll") != 0;
 	(void)arg;
 	while (!play_quit) {
+		DWORD wait = 20;
 		midi_lock();
+		qp_midi_wakes++;
 		if (play_on && song_ev) {
 			unsigned long now = (unsigned long)((timeGetTime() - t0) * (__int64)song_tps / 1000);
 			while (i < song_n && song_ev[i].tick <= now) midi_send(song_ev[i++].msg);
 			if (i >= song_n) {
-				if (song_loop) { i = 0; t0 = timeGetTime(); }
+				if (song_loop) { i = 0; t0 = timeGetTime(); wait = 0; }
 				else play_on = 0;
+			} else if (song_tps > 0) {	/* ms until the next event's tick (rounded down: never late) */
+				__int64 due = (__int64)song_ev[i].tick * 1000 / song_tps;
+				__int64 el = (__int64)(timeGetTime() - t0);
+				wait = due > el ? (DWORD)(due - el) : 0;
+				if (wait > 20) wait = 20;
 			}
 		} else { i = 0; t0 = timeGetTime(); }
 		midi_unlock();
-		Sleep(5);
+		Sleep(poll ? 5 : (wait ? wait : 1));
 	}
 	return 0;
 }

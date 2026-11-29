@@ -74,6 +74,8 @@ static double frame_pct(double q)	/* the frame time q of all frames are within (
 	return 400;
 }
 
+extern int nvd_loop_test;	/* nvdev.c */
+extern long nvd_rows_fixed_light, nvd_rows_light_varies, nvd_rows_along, nvd_rows_down, nvd_loop_mismatch;
 char *qp_timedemo_name(void)
 {
 	if (!td_checked) {
@@ -135,5 +137,6 @@ void qp_timedemo_end(void)
 	fputs(line, stdout);
 	fflush(stdout);
 	if ((f = fopen("timedemo.log", "a")) != NULL) { fputs(line, f); fclose(f); }
+	fprintf(stderr, "qptdemo: texel rows: fixed light %ld (along %ld, down %ld), light varies %ld; loop test mismatches %ld (test %s)\n", nvd_rows_fixed_light, nvd_rows_along, nvd_rows_down, nvd_rows_light_varies, nvd_loop_mismatch, nvd_loop_test ? "on" : "off");
 	exit(0);	/* atexit handlers run: gr_close, key_close, and the NV1 close */
 }

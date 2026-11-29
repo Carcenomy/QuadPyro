@@ -230,9 +230,12 @@ int joy_get_button_down_cnt(int b) { return (b >= 0 && b < JBTNS) ? btn_count(&j
 fix joy_get_button_down_time(int b) { return (b >= 0 && b < JBTNS) ? btn_time(&jb[b]) : 0; }
 
 /* from qpnv.c's message pump and frame hook */
+double qp_input_polled_at;	/* CPU cycles at the last poll (qpnv.c's latency: the sample the controls use) */
+double nvd_rdtsc(void);
 void qp_input_poll(void)
 {
 	fix now;
+	qp_input_polled_at = nvd_rdtsc();	/* the keyboard's messages are taken in the same pump */
 	if (!mouse_dev && !joy_dev) return;
 	now = timer_get_fixed_seconds();
 	mouse_poll(now);

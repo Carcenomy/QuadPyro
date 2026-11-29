@@ -134,7 +134,9 @@ static void nv_open(void)
 	if ((t = FindArg("-nvtrimtex")) != 0 && Args[t + 1]) qp_face_set_trim_tex(atof(Args[t + 1]));	/* trims must save this many texels */	/* flashes in the 3D window only */	/* Parallax's asm model interpreter (qpinterp.c: the C one) */	/* stage timings of the wall path (timedemo line) */	/* flat walls' grids evaluated point by point */	/* robots through the walls' full path */
 	if ((t = FindArg("-nvcurvedeg")) != 0 && Args[t + 1]) qp_face_set_curve_deg(atof(Args[t + 1]));
 	if ((t = FindArg("-nvshot")) != 0 && Args[t + 1]) shot_parse(Args[t + 1]);
-	if (FindArg("-nvexpandtime")) nvd_expand_time = 1;	/* time the texel loops into RAM first (CPU share of streaming) */
+	if (FindArg("-nvexpandtime")) nvd_expand_time = 1;
+	if (FindArg("-nvoldloops")) nvd_old_loops = 1;	/* the old texel loop (timing the new one) */
+	if (FindArg("-nvlooptest")) nvd_loop_test = 1;	/* SIM: new texel loop checked against the old, every patch */	/* time the texel loops into RAM first (CPU share of streaming) */
 	if (FindArg("-nvflat")) qp_face_on = 0;	/* faces through Parallax's clipper as flat fans (stage 1) */
 	if (FindArg("-nvnosubmit")) qp_face_nosubmit = 1;
 	if (FindArg("-nvocc")) qp_face_occ = 1;	/* record the frame, drop pieces covered by later faces */
@@ -297,6 +299,11 @@ void qp_mark(int b)
 	static double last;
 	double t = nvd_rdtsc();
 	nvd_poll_flip();
+	if (b == 3) {	/* ReadControls has run: the input it used was taken at the last poll (its key loop pumps) */
+		extern double qp_input_polled_at;
+		long s = nvd_flip_seq + 1;
+		if (lat_want[s & 15] == s && qp_input_polled_at > lat_poll_at[s & 15]) lat_poll_at[s & 15] = qp_input_polled_at;
+	}
 	if (last > 0 && b >= 0 && b < 5) qp_mark_cyc[b] += t - last;
 	last = t;
 }
@@ -371,6 +378,12 @@ static void prof_frame(void)
 				(nvd_expand_cyc - bex) * k, nvd_expand_time ? " (expandtime on)" : "", "\n");
 			for (i = 0; i < 5; i++) bm[i] = qp_mark_cyc[i];
 			bfr = nvd_fifo_reads; bff = nvd_fifo_full; bfs = nvd_fifo_spins; bfb = nvd_fifo_bytes; bdw = nvd_texdw; bex = nvd_expand_cyc;
+		}
+		{	/* the MIDI player's wakes (qpsound.c): each one pauses the game */
+			extern long qp_midi_wakes;
+			static long bw;
+			if (qp_midi_wakes != bw) fprintf(stderr, "qpmidi: frame %d | player wakes per second %.0f\n", nv_frame, (qp_midi_wakes - bw) / secs);
+			bw = qp_midi_wakes;
 		}
 		if (dw_frames) {
 			fprintf(stderr, "qpdrop: frame %d | window: frames_with_drops %ld refused_patches %ld face_pieces_dropped %ld sprites_refused %ld arena_full %ld\n", nv_frame, dw_frames, dw_oor, dw_dropped, dw_spr, dw_arena);

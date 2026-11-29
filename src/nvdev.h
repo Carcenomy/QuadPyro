@@ -65,6 +65,8 @@ extern int nvd_expand_time;	/* -nvexpandtime */
 extern long nvd_flip_seq, nvd_flip_done_seq;	/* flips issued / seen on screen (nvdev.c) */
 extern double nvd_flip_done_at[16];	/* cycles when flip seq (& 15) was seen on screen */
 void nvd_poll_flip(void);
+extern int nvd_old_loops, nvd_loop_test;	/* -nvoldloops, -nvlooptest (nvdev.c stream_uv) */
+extern long nvd_rows_fixed_light, nvd_rows_light_varies, nvd_rows_along, nvd_rows_down, nvd_loop_mismatch;
 
 /* hw: 1 = NV1 (needs QP_NV1 build and a window), 0 = SIM. single: NV1 single-buffered (no vsync
    cap, tears; for measuring). Returns 0 on failure (and says why in quadpyro.log). */
