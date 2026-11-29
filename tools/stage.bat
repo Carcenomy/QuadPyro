@@ -30,6 +30,7 @@ copy /y "%~dp0runshot.bat" "%DST%\" >nul
 copy /y "%~dp0runplay.bat" "%DST%\" >nul
 copy /y "%~dp0runplayn.bat" "%DST%\" >nul
 copy /y "%~dp0runplayx.bat" "%DST%\" >nul
+copy /y "%~dp0rundemo.bat" "%DST%\" >nul
 copy /y "%~dp0runview.bat" "%DST%\" >nul
 rem DESCENT.SOW (render-only model changes) baked from the PIG and tools\descent_sow.txt; derived from
 rem the game data, so it is made here and deployed to the share, never committed

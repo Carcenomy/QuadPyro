@@ -274,7 +274,9 @@ static void prof_frame(void)
 	static long base_pq, base_pb, base_obj, base_sprn;
 	LARGE_INTEGER now;
 	double dt;
-	if (qp_timedemo_on) return;
+	static int td_prof = -1;
+	if (td_prof < 0) td_prof = FindArg("-nvprof") != 0;	/* -nvprof: the 2 s profile lines in a timedemo too (a recorded route) */
+	if (qp_timedemo_on && !td_prof) return;
 	if (!fq.QuadPart) { QueryPerformanceFrequency(&fq); QueryPerformanceCounter(&last); w0 = last; cyc0 = nvd_rdtsc(); return; }
 	QueryPerformanceCounter(&now);
 	dt = (double)(now.QuadPart - last.QuadPart) * 1000.0 / fq.QuadPart;
