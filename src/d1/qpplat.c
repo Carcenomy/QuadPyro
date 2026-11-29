@@ -111,6 +111,9 @@ void dpmi_real_int386x(unsigned char intno, void *rregs) { fprintf(stderr, "qppl
 
 /* ---- IPX: src/d1/qpipx.c (Winsock IPX) ---- */
 
+/* TICKER (was *(int *)0x46C, the BIOS count): 1193182 / 65536 = 18.2065 ticks a second */
+int qp_ticker(void) { return (int)((unsigned __int64)GetTickCount() * 182065 / 10000000); }
+
 /* ---- DOS drive services ---- */
 struct qp_diskfree { unsigned total_clusters, avail_clusters, sectors_per_cluster, bytes_per_sector; };
 void _dos_getdrive(unsigned *drive) { char d[MAX_PATH]; GetCurrentDirectoryA(sizeof d, d); *drive = (unsigned)(d[0] & 0x1f); }

@@ -14,6 +14,19 @@ Force-included into every file: src/d1/qpcompat.h (DOS keywords, REGS/int386 tha
 """
 
 PATCHES = [
+    # ---- TICKER: the BIOS tick count at 0x46C (DOS/4GW flat memory) is an access violation on Win32
+    # (Wub 185012: ESC in a network game, multi_menu_poll's 1/18 s wait). qp_ticker (qpplat.c): the same
+    # 18.2065 Hz count from the Win32 clock. Also NETWORK.C's srand when starting a game, JOYDEFS, the UI.
+    ('BIOS/TICKER.C', '#define TICKER (*(volatile int *)0x46C)', '#define TICKER qp_ticker()\t/* qp: was the BIOS count at 0x46C */', 1),
+    ('BIOS/TIMER.H', '#define TICKER (*(volatile int *)0x46C)', '#define TICKER qp_ticker()\t/* qp: was the BIOS count at 0x46C */', 1),
+    ('LIB/LIBRARY.H', '#define TICKER (*(volatile int *)0x46C)', '#define TICKER qp_ticker()\t/* qp: was the BIOS count at 0x46C */', 1),
+    ('LIB/TIMER.H', '#define TICKER (*(volatile int *)0x46C)', '#define TICKER qp_ticker()\t/* qp: was the BIOS count at 0x46C */', 1),
+    ('PSLIB/LIBRARY.H', '#define TICKER (*(volatile int *)0x46C)', '#define TICKER qp_ticker()\t/* qp: was the BIOS count at 0x46C */', 1),
+    ('UI/FILE.C', '#define TICKER (*(volatile int *)0x46C)', '#define TICKER qp_ticker()\t/* qp: was the BIOS count at 0x46C */', 1),
+    ('UI/LISTBOX.C', '#define TICKER (*(volatile int *)0x46C)', '#define TICKER qp_ticker()\t/* qp: was the BIOS count at 0x46C */', 1),
+    ('UI/MOUSE.C', '#define TICKER (*(volatile int *)0x46C)', '#define TICKER qp_ticker()\t/* qp: was the BIOS count at 0x46C */', 1),
+    ('UI/SCROLL.C', '#define TICKER (*(volatile int *)0x46C)', '#define TICKER qp_ticker()\t/* qp: was the BIOS count at 0x46C */', 1),
+    ('UI/WINDOW.C', '#define TICKER (*(volatile int *)0x46C)', '#define TICKER qp_ticker()\t/* qp: was the BIOS count at 0x46C */', 1),
     # ---- our title card after Parallax's logo (src/d1/qptitle.c) ----
     ('MAIN/INFERNO.C', '\tInitArgs( argc,argv );', '\tInitArgs( argc,argv );\n\tqp_first_start();\t/* qp: game files there? DESCENT.SOW baked if missing (qpfirst.c) */', 1),
     ('MAIN/INFERNO.C', '\t\tshow_title_screen( "logo.pcx", 1 );', '\t\tshow_title_screen( "logo.pcx", 1 );\n\t\tqp_title_nv1();\t/* qp */', 1),
