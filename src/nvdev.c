@@ -416,6 +416,7 @@ static void hw_tri3(const int *x, const int *y, unsigned rgb555)
 	s->renderSolidTriangle.Triangle.y2_x2 = ((U032)(y[2] & 0xffff) << 16) | (U032)(x[2] & 0xffff);
 }
 
+void nvd_poll_flip(void);
 static void wait_switch(void)
 {
 	if (nbuf == 3) return;	/* the buffer drawn is never the one shown or waiting */
@@ -423,6 +424,7 @@ static void wait_switch(void)
 		LARGE_INTEGER a, b, f;
 		QueryPerformanceCounter(&a);
 		while (BufferSwitched.status == NV_STATUS_IN_PROGRESS) ;
+		nvd_poll_flip();
 		QueryPerformanceCounter(&b); QueryPerformanceFrequency(&f);
 		wait_ms += (double)(b.QuadPart - a.QuadPart) * 1000.0 / (double)f.QuadPart;
 	}
@@ -857,6 +859,27 @@ static int flip_pending(void)
 	return sim_flip_pending;
 }
 
+/* flip timing (latency, qpnv.c): flips are numbered as issued; the moment each is seen complete (on
+   screen from that vblank) is stamped in CPU cycles. Polled on every draw call, at the frame marks and
+   when a wait for the switch ends, so the stamp is within one draw call of the real switch. The
+   simulator shows a flip at once. Triple buffering: not tracked (stamped at the first poll). */
+long nvd_flip_seq, nvd_flip_done_seq;
+double nvd_flip_done_at[16];
+static int flip_on_screen_pending(void)
+{
+#ifdef QP_NV1
+	if (use_hw) return nbuf == 2 && BufferSwitched.status == NV_STATUS_IN_PROGRESS;
+#endif
+	return 0;
+}
+void nvd_poll_flip(void)
+{
+	if (nvd_flip_done_seq < nvd_flip_seq && !flip_on_screen_pending()) {
+		nvd_flip_done_seq = nvd_flip_seq;
+		nvd_flip_done_at[nvd_flip_done_seq & 15] = nvd_rdtsc();
+	}
+}
+
 static void flush_queue(void)
 {
 	int i;
@@ -896,6 +919,7 @@ void nvd_begin_frame(void)
 void nvd_clip(int x0, int y0, int x1, int y1)
 {
 	qcmd *c;
+	nvd_poll_flip();
 	if (x0 < 0) x0 = 0;
 	if (y0 < 0) y0 = 0;
 	if (x1 > scr_w) x1 = scr_w;
@@ -910,6 +934,7 @@ void nvd_noclip(void) { nvd_clip(0, 0, scr_w, scr_h); }
 void nvd_rect(int x0, int y0, int x1, int y1, unsigned rgb555)
 {
 	qcmd *c;
+	nvd_poll_flip();
 	if (x0 < clip_x0) x0 = clip_x0;
 	if (y0 < clip_y0) y0 = clip_y0;
 	if (x1 > clip_x1) x1 = clip_x1;
@@ -924,6 +949,7 @@ void nvd_rect(int x0, int y0, int x1, int y1, unsigned rgb555)
 void nvd_tri(const float p[3][2], unsigned rgb555)
 {
 	qcmd *c;
+	nvd_poll_flip();
 	Nvd.tris++;
 	bbox_fill(p, 3);
 	if ((c = queue_slot()) != NULL) { c->op = Q_TRI; memcpy(c->pts, p, 3 * 2 * sizeof(float)); c->rgb = rgb555; return; }
@@ -934,6 +960,7 @@ void nvd_patch(const nvtexref *t, const float (*pts)[2], int npts, int alpha)
 {
 	qcmd *c;
 	int k;
+	nvd_poll_flip();
 	if (t->w < 4 || t->w > 256 || (t->w & (t->w - 1)) || t->h < 4 || t->h > 256 || (t->h & (t->h - 1))) {
 		/* the NV1's texture patches take power-of-two sizes only (4..256): refused here in both builds,
 		   so the simulator fails as the card would (the title card's 24x24 patches drew garbage on Wub) */
@@ -967,12 +994,16 @@ void nvd_flip(void)
 {
 	if (queuing) flush_queue();	/* recorded before the last flip completed: send it now */
 	sim_flip_pending = 0;
+	nvd_poll_flip();
 #ifdef QP_NV1
 	if (use_hw) {
-		if (nbuf == 3) { triple_flip(); return; }
+		if (nbuf == 3) { triple_flip(); nvd_flip_seq++; return; }
 		wait_switch();
 		NVLIB_FlipDBPipe(FALSE);	/* don't spin here: the next frame's CPU work runs while the flip is pending */
+		nvd_flip_seq++;
 		return;
 	}
 #endif
+	nvd_flip_seq++;
+	nvd_poll_flip();	/* the simulator: on screen at once */
 }

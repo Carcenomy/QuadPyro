@@ -249,10 +249,36 @@ void qp_pump(void)
    stats, palette, cloak), 2 game_render_frame (Parallax's render with our walls and models), 3
    calc_frame_time and ReadControls (the NV1 frame: overlay, flip; the timer), 4 digi_sync_sounds */
 double qp_mark_cyc[5];
+/* input to screen: the keyboard (window messages) and mouse / joystick (DirectInput) are taken in
+   qp_nv_frame just before frame N's flip; GameLoop's ReadControls then reads them and object_move_all
+   moves the ship, so the first frame to show them is the next one drawn, flip N+1. Latency = from that
+   poll to the moment flip N+1 is seen on screen (nvdev.c stamps each flip's switch). A press waits on
+   average half a frame for the poll before that (press_to_screen adds it). Window stats, in cycles. */
+static double lat_poll_at[16], lat_sum, lat_max;
+static long lat_want[16], lat_next = 1, lat_n;
+static void lat_collect(void)
+{
+	while (lat_next <= nvd_flip_done_seq) {
+		int i = (int)(lat_next & 15);
+		if (lat_want[i] == lat_next && nvd_flip_seq - lat_next < 15) {
+			double d = nvd_flip_done_at[i] - lat_poll_at[i];
+			if (d > 0) { lat_sum += d; lat_n++; if (d > lat_max) lat_max = d; }
+		}
+		lat_want[i] = 0;
+		lat_next++;
+	}
+}
+static void lat_track(double polled)	/* after frame N's flip: its poll first shows in the next flip */
+{
+	long s = nvd_flip_seq + 1;
+	lat_poll_at[s & 15] = polled; lat_want[s & 15] = s;
+}
+
 void qp_mark(int b)
 {
 	static double last;
 	double t = nvd_rdtsc();
+	nvd_poll_flip();
 	if (last > 0 && b >= 0 && b < 5) qp_mark_cyc[b] += t - last;
 	last = t;
 }
@@ -305,6 +331,12 @@ static void prof_frame(void)
 			for (i = 0; i < 5; i++) bm[i] = qp_mark_cyc[i];
 			bfr = nvd_fifo_reads; bff = nvd_fifo_full; bfs = nvd_fifo_spins; bfb = nvd_fifo_bytes; bdw = nvd_texdw; bex = nvd_expand_cyc;
 		}
+		{	/* third line: input to screen (see lat_track) */
+			double c2ms = mhz > 0 ? 1.0 / (mhz * 1000.0) : 0.0, avg = lat_n ? lat_sum / lat_n * c2ms : 0.0, fr_ms = secs * 1000.0 / n;
+			fprintf(stderr, "qpprof3: frame %d | input to screen: poll_to_screen_ms avg %.1f max %.1f (frames %ld) press_to_screen_ms avg %.1f (+ half a frame: a press waits for the next poll) frame_ms %.1f\n",
+				nv_frame, avg, lat_max * c2ms, lat_n, avg + 0.5 * fr_ms, fr_ms);
+			lat_sum = lat_max = 0; lat_n = 0;
+		}
 		base_ocyc = qp_obj_cyc; base_osub = qp_obj_sub_cyc; base_cop = qp_face_copied;
 		base_face = qp_face_cyc; base_ov = qp_ov_cyc; base_sub = qp_nv_submit_cyc; base_tex = qp_nv_texels; base_fill = qp_nv_fill; base_wait = qp_nv_wait_total;
 		base_pq = qp_nv_qp; base_pb = qp_nv_bp; base_obj = qp_obj_polys; base_sprn = qp_spr_total;
@@ -338,9 +370,12 @@ static void density_adapt(void)
 
 void qp_nv_frame(void)
 {
+	double polled;
 	if (!nv_up) { nv_open(); return; }
+	lat_collect();
 	pump_messages();
 	qp_input_poll();
+	polled = nvd_rdtsc();
 	if (qp_timedemo_on && (GetAsyncKeyState(VK_ESCAPE) & 0x8000)) {	/* a timedemo: Esc aborts it */
 		fprintf(stderr, "qpnv: Esc: aborted at frame %d\n", nv_frame);
 		exit(2);	/* atexit: NvClose */
@@ -349,6 +384,7 @@ void qp_nv_frame(void)
 	qp_face_flush();	/* the recorded frame: occlusion, then everything in Parallax's order */
 	qp_overlay();	/* cockpit, gauges, HUD over the 3D (qpover.c) */
 	nvd_flip();
+	lat_track(polled);
 	qp_nv_flips++;
 	if (nv_frame == nv_dump) {
 		nvd_write_bmp("nvframe.bmp");
