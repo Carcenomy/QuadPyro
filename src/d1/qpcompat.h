@@ -108,5 +108,9 @@ long qp_timedemo_frametime(void);
 
 /* 2D/GR.C: the memory buffer that stands in for the screen of a w x h mode (qpplat.c) */
 unsigned char *qp_screen_buffer(int w, int h);
+void qp_show_screen(unsigned char *data);	/* (qpplat.c) */
+void qp_show_now(void);	/* GAME.C show_boxed_message: on screen at once (qpnv.c) */
+void qp_thumb_grab(void);	/* STATE.C: the save thumbnail, from the screen (qpnv.c) */
+void qp_thumb_put(unsigned char *dst);	/* STATE.C: into the thumbnail canvas (qpnv.c) */	/* 2D/CANVAS.C gr_show_canvas: the page on show (qpplat.c) */
 
 #endif

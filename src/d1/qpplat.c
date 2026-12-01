@@ -179,9 +179,24 @@ void gr_sync_display(void)	/* wait for the next 70 Hz retrace (fades take their 
 static unsigned char qp_screen[1024 * 768];
 int qp_screen_w, qp_screen_h;
 unsigned char *qp_screen_base(void) { return qp_screen; }
+/* the page on show: gr_show_canvas (CANVAS.C, d1patches.py) moved the display start, as mode X /
+   VESA paging did on DOS (the automap draws its 320x400 pages at rows 0 and 401 and flips between
+   them). Offset in bytes from the buffer's start, whole rows; 0 after every mode set. */
+static size_t qp_shown;
+unsigned char *qp_screen_shown(void) { return qp_screen + qp_shown; }
+void qp_show_screen(unsigned char *data)
+{
+	size_t off;
+	if (!qp_screen_w || data < qp_screen || data >= qp_screen + sizeof(qp_screen)) return;	/* not on the screen */
+	off = (size_t)(data - qp_screen);
+	off -= off % qp_screen_w;	/* the page's first row (the canvas's top left is at x 0 for a page) */
+	if (off + (size_t)qp_screen_w * qp_screen_h > sizeof(qp_screen)) return;
+	qp_shown = off;
+}
 unsigned char *qp_screen_buffer(int w, int h)
 {
 	qp_screen_w = w; qp_screen_h = h;
+	qp_shown = 0;
 	memset(qp_screen, 0, (size_t)w * h);
 	return qp_screen;
 }

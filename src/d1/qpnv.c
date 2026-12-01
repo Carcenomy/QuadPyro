@@ -157,6 +157,7 @@ static void nv_open(void)
 
 extern int qp_face_on;
 void qp_face_newframe(void);
+void qp_face_saw_3d(int *x, int *y, int *w, int *h);	/* qpface.c */
 double qp_nv_texels, qp_nv_submit_cyc, qp_nv_fill;	/* whole run: texels; CPU cycles inside draw calls; clipped bounding fill (px) */	/* whole run: texels streamed */
 long qp_nv_qp, qp_nv_bp, qp_nv_oor;	/* whole run: QTex / BTex patches, patches refused (out of range) */
 double qp_nv_wait_total;	/* ms spent waiting on the card, whole run (qptdemo.c reports it) */
@@ -269,6 +270,110 @@ void qp_pump(void)
 		nvd_begin_frame();
 	}
 	in_pump = 0;
+}
+
+/* GAME.C show_boxed_message ("Prepare for Descent...", "Pause", ...; d1patches.py): on DOS the box was
+   on the VGA screen as soon as it was drawn. Here a 2D screen only reaches the NV1 when Parallax waits
+   for a key (qp_pump), and a level load never does, so the box never showed: present it now. */
+void qp_show_now(void)
+{
+	if (in_pump) return;
+	if (!nv_up) nv_open();
+	if (!nv_up || qp_screen_w != 320 || (qp_screen_h != 200 && qp_screen_h != 400)) return;	/* screens the 2D layer shows */
+	qp_face_newframe();	/* no 3D in this present: the whole screen is 2D */
+	qp_overlay();
+	nvd_flip();
+	qp_nv_flips++;
+	nvd_begin_frame();
+	last_present = (DWORD)qp_ms();
+}
+
+/* Save-game thumbnails (STATE.C, d1patches.py). Parallax renders the view into a 100x50 canvas
+   (render_frame(0)); here render_frame draws on the NV1, so the canvas stayed as allocated (black with
+   junk). render_frame(0) still runs (it marks segments visited for the automap, as on DOS), but what it
+   recorded for the NV1 is dropped, and the canvas gets the last game frame instead: the 3D window as
+   shown on screen when the save menu opened (cropped to the thumbnail's shape, box-averaged, matched to
+   the game palette). It includes the HUD drawn over the 3D (reticle, messages); Parallax's had none. */
+static int thumb_win[4];	/* the last flipped frame's 3D window on the 320x200 screen: x, y, w, h */
+static unsigned char thumb[100 * 50];
+static int thumb_ok;
+int gr_find_closest_color(int r, int g, int b);	/* 2D/PALETTE.C: 6-bit components, the game palette */
+void qp_face_discard(void);	/* qpface.c */
+void qp_thumb_grab(void)
+{
+	double sx, sy, X0, Y0, W, H;
+	int tx, ty;
+	unsigned char *rgb = NULL;	/* 640x480, top-down, 3 bytes per pixel (B, G, R) */
+	thumb_ok = 0;
+	if (!nv_up || thumb_win[2] <= 0 || thumb_win[3] <= 0) return;
+	sx = nvd_width() / 320.0; sy = nvd_height() / 200.0;
+	X0 = thumb_win[0] * sx; Y0 = thumb_win[1] * sy; W = thumb_win[2] * sx; H = thumb_win[3] * sy;
+	/* the load menu shows the 100x50 thumbnail on the 320x200 screen, so its shape is 100 : 60 */
+	if (W * 60.0 > H * 100.0) { double nw = H * 100.0 / 60.0; X0 += (W - nw) / 2; W = nw; }
+	else { double nh = W * 60.0 / 100.0; Y0 += (H - nh) / 2; H = nh; }
+	rgb = (unsigned char *)malloc(640 * 480 * 3);
+	if (!rgb) return;
+#ifdef QP_NV1
+	{	/* what the screen shows, through GDI (as -nvshot does) */
+		HDC sdc, mdc;
+		HBITMAP bmp, old;
+		BITMAPINFO bi;
+		void *bits = NULL;
+		int ok = 0;
+		Sleep(40);	/* the last flip happens at a vblank */
+		memset(&bi, 0, sizeof(bi));
+		bi.bmiHeader.biSize = sizeof(bi.bmiHeader); bi.bmiHeader.biWidth = 640; bi.bmiHeader.biHeight = -480;	/* top-down */
+		bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 24; bi.bmiHeader.biCompression = BI_RGB;
+		sdc = GetDC(NULL);
+		mdc = CreateCompatibleDC(sdc);
+		bmp = CreateDIBSection(sdc, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
+		if (mdc && bmp && bits) {
+			old = (HBITMAP)SelectObject(mdc, bmp);
+			ok = BitBlt(mdc, 0, 0, 640, 480, sdc, 0, 0, SRCCOPY);
+			GdiFlush();
+			SelectObject(mdc, old);
+			if (ok) memcpy(rgb, bits, 640 * 480 * 3);	/* 1920 bytes a row: no padding */
+		}
+		if (bmp) DeleteObject(bmp);
+		if (mdc) DeleteDC(mdc);
+		ReleaseDC(NULL, sdc);
+		if (!ok) { free(rgb); fprintf(stderr, "qpnv: save thumbnail: screen copy failed\n"); return; }
+	}
+#else
+	{	/* the simulator's frame (RGB555) */
+		const u16 *f = nvd_sim_frame();
+		int i;
+		if (!f) { free(rgb); return; }
+		for (i = 0; i < 640 * 480; i++) {
+			unsigned c = f[i];
+			rgb[i * 3] = (unsigned char)((c & 31) << 3); rgb[i * 3 + 1] = (unsigned char)(((c >> 5) & 31) << 3); rgb[i * 3 + 2] = (unsigned char)(((c >> 10) & 31) << 3);
+		}
+	}
+#endif
+	for (ty = 0; ty < 50; ty++)
+		for (tx = 0; tx < 100; tx++) {
+			int x0 = (int)(X0 + W * tx / 100), x1 = (int)(X0 + W * (tx + 1) / 100), y0 = (int)(Y0 + H * ty / 50), y1 = (int)(Y0 + H * (ty + 1) / 50), x, y;
+			long r = 0, g = 0, b = 0, n = 0;
+			if (x1 <= x0) x1 = x0 + 1;
+			if (y1 <= y0) y1 = y0 + 1;
+			for (y = y0; y < y1 && y < 480; y++)
+				for (x = x0; x < x1 && x < 640; x++) {
+					const unsigned char *p = rgb + (y * 640 + x) * 3;
+					b += p[0]; g += p[1]; r += p[2]; n++;
+				}
+			if (!n) n = 1;
+			thumb[ty * 100 + tx] = (unsigned char)gr_find_closest_color((int)(r / n) >> 2, (int)(g / n) >> 2, (int)(b / n) >> 2);
+		}
+	free(rgb);
+	thumb_ok = 1;
+}
+/* after STATE.C's render_frame(0) into the thumbnail canvas */
+void qp_thumb_put(unsigned char *dst)
+{
+	if (!nv_up) return;	/* software (NV1 not opened): render_frame drew the canvas itself */
+	qp_face_discard();	/* the thumbnail render's recorded faces never reach the screen */
+	if (thumb_ok) memcpy(dst, thumb, sizeof(thumb));
+	else memset(dst, 0, sizeof(thumb));	/* no picture: black (index 0) */
 }
 
 /* frame split (GAME.C GameLoop, d1patches.py): qp_mark(b) charges the cycles since the last mark to
@@ -464,6 +569,7 @@ void qp_nv_frame(void)
 	last_3d_flip = (DWORD)qp_ms(); pump_spaced = 0;
 	qp_face_flush();	/* the recorded frame: occlusion, then everything in Parallax's order */
 	qp_overlay();	/* cockpit, gauges, HUD over the 3D (qpover.c) */
+	qp_face_saw_3d(&thumb_win[0], &thumb_win[1], &thumb_win[2], &thumb_win[3]);	/* where the 3D shows (save thumbnails) */
 	nvd_flip();
 	last_3d_flip = (DWORD)qp_ms(); pump_spaced = 0; pump_last_ms = qp_ms();	/* the flip itself, after a slow flush / overlay */
 	lat_track(polled);

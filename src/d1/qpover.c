@@ -32,6 +32,7 @@
 
 extern int qp_screen_w, qp_screen_h;
 extern unsigned char *qp_screen_base(void);
+unsigned char *qp_screen_shown(void);	/* qpplat.c: the page gr_show_canvas put on show */
 void *qp_alloc(size_t n);
 extern int nv_frame, qp_nv_flips;	/* qpnv.c */
 extern grs_canvas VR_render_sub_buffer[2];	/* GAME.C: where the 3D window sits on the screen */
@@ -215,11 +216,12 @@ void qp_render_canvas_key(void)
 #define TW 16
 #define TH 8
 #define NTX (320 / TW)
-#define NTY (200 / TH)
+#define NTY (400 / TH)	/* room for 320x400 (the automap); the rows in use: nty */
+static int nty = 200 / TH, last_h;	/* tile rows of the screen on show (200 or 400 px) */
 /* Src: the screen's bytes as last seen, per tile (copied when a tile changes); patches stream their
    texels straight from it as palette indices (255 see-through), so nothing is converted. It is not
    touched again before this frame's flip, which sends anything queued. */
-static ubyte Src[200][320];
+static ubyte Src[400][320];
 static ubyte all255[NTY][NTX];
 static unsigned version[NTY][NTX], held[2][NTY][NTX];	/* held: the version each NV1 buffer shows (outside the 3D) */
 static int src_ok, last_win[4] = { -1, -1, -1, -1 }, base_sent = -1;
@@ -228,7 +230,7 @@ static int src_ok, last_win[4] = { -1, -1, -1, -1 }, base_sent = -1;
    ready: Conv holds them as ARGB1555 (255 -> transparent), rebuilt only when a tile or the palette
    changes, and streams as a plain copy. Wub 171251: the layer was 5.7 ms a frame, most of it these
    tiles' texels coloured through the palette while streaming (that loop is CPU-bound). -nv2dold: as before. */
-static u16 Conv[200][320];
+static u16 Conv[400][320];
 static unsigned conv_ver[NTY][NTX];
 static int conv_gen[NTY][NTX];
 int qp_over_old = 1;	/* Wub 180020: no gain (24.40 vs 24.59 fps; the layer is card-bound, texel intake + fill), so off by default; -nv2dnew turns it on */
@@ -248,7 +250,7 @@ static void draw_run(int tx, int ty, int n, int m, int kind, const u16 *pal)
 {
 	nvtexref r;
 	float p[4][2];
-	double sx = nvd_width() / 320.0, sy = nvd_height() / 200.0;
+	double sx = nvd_width() / 320.0, sy = nvd_height() / (double)(nty * TH);
 	int alpha = !qp_over_opaque, i, j;
 	memset(&r, 0, sizeof(r));
 	r.w = n * TW; r.h = m * TH;
@@ -270,10 +272,14 @@ static void draw_run(int tx, int ty, int n, int m, int kind, const u16 *pal)
 double qp_ov_cyc;	/* whole run: CPU cycles in qp_overlay (incl. sending) */
 void qp_overlay(void)
 {
-	const ubyte *scr = qp_screen_base();
+	const ubyte *scr = qp_screen_shown();
 	int b = nvd_is_hw() ? (qp_nv_flips & 1) : 0, win[4] = { 0, 0, 0, 0 }, have3d = 0, tx, ty, k;
 	double t0;
-	if (!qp_over_on || !scr || qp_screen_w != 320 || qp_screen_h != 200) return;	/* game screen modes only (320x200) */
+	if (!qp_over_on || !scr || qp_screen_w != 320 || (qp_screen_h != 200 && qp_screen_h != 400)) return;	/* game modes (320x200) and the automap (320x400) */
+	if (qp_screen_h != last_h) {	/* a mode change (automap in or out): everything again */
+		last_h = qp_screen_h; nty = qp_screen_h / TH;
+		src_ok = 0; memset(held, 0xff, sizeof(held)); memset(conv_ver, 0xff, sizeof(conv_ver));
+	}
 	t0 = nvd_rdtsc();
 	palette_check();
 	{
@@ -289,7 +295,7 @@ void qp_overlay(void)
 	qp_face_clip_none();
 	{
 	static int K[NTY][NTX];
-	for (ty = 0; ty < NTY; ty++) {
+	for (ty = 0; ty < nty; ty++) {
 		int *kind = K[ty], y0 = ty * TH;
 		int rows_in = have3d && y0 < win[3] && y0 + TH > win[1];
 		for (tx = 0; tx < NTX; tx++) {
@@ -317,7 +323,7 @@ void qp_overlay(void)
 	}
 	/* runs of one kind across (1/2/4/8/16 tiles); the same run in the rows below joins it (2 or 4 rows):
 	   fewer patches (-nv2dold: rows one by one) */
-	for (ty = 0; ty < NTY; ty++) {
+	for (ty = 0; ty < nty; ty++) {
 		int *kind = K[ty];
 		for (tx = 0; tx < NTX; ) {
 			int n = 1, m = 1, kd = kind[tx], j, i;
@@ -328,7 +334,7 @@ void qp_overlay(void)
 				n *= 2;
 			}
 			if (!qp_over_old)
-				while (m < 4 && ty + m * 2 <= NTY) {	/* rows ty+m .. ty+2m-1 hold this same run */
+				while (m < 4 && ty + m * 2 <= nty) {	/* rows ty+m .. ty+2m-1 hold this same run */
 					int ok = 1;
 					for (j = m; j < m * 2 && ok; j++) {
 						for (i = 0; i < n && ok; i++) ok = K[ty + j][tx + i] == kd;
@@ -345,7 +351,7 @@ void qp_overlay(void)
 	src_ok = 1;
 	if (qp_over_map && nv_frame == qp_over_map) {	/* -nv2dmap F: the tile map at frame F (. 3D only, # opaque over the 3D, + cutout over the 3D, o outside) */
 		fprintf(stderr, "qpover: frame %d tile map (window %d,%d-%d,%d):\n", nv_frame, win[0], win[1], win[2], win[3]);
-		for (ty = 0; ty < NTY; ty++) {
+		for (ty = 0; ty < nty; ty++) {
 			char line[NTX + 1];
 			for (tx = 0; tx < NTX; tx++) {
 				int x0 = tx * TW, y0 = ty * TH, y, x, any255 = 0, in = have3d && y0 < win[3] && y0 + TH > win[1] && x0 < win[2] && x0 + TW > win[0];
@@ -358,7 +364,7 @@ void qp_overlay(void)
 		{	/* texels over the 3D this frame: as sent (16x8 tiles), per-tile bounding boxes (powers of two), 8x4 and 4x4 tiles */
 			long now = 0, bb = 0, t84 = 0, t44 = 0;
 			int x, y;
-			for (ty = 0; ty < NTY; ty++) for (tx = 0; tx < NTX; tx++) {
+			for (ty = 0; ty < nty; ty++) for (tx = 0; tx < NTX; tx++) {
 				int x0 = tx * TW, y0 = ty * TH, in = have3d && y0 < win[3] && y0 + TH > win[1] && x0 < win[2] && x0 + TW > win[0];
 				int mx0 = 99, mx1 = -1, my0 = 99, my1 = -1, w, h, a, c;
 				if (!in || all255[ty][tx]) continue;

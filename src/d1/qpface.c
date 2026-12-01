@@ -1148,6 +1148,8 @@ void qp_face_flush(void)
 	nrec = nrf = nrt = nrl = narena = 0;
 	qp_face_cyc += nvd_rdtsc() - t0;
 }
+/* drop what was recorded and not yet sent (qpnv.c: the save-game thumbnail's render_frame) */
+void qp_face_discard(void) { nrec = nrf = nrt = nrl = narena = 0; }
 
 /* ======== textured objects (robots, the player ship, hostages, reactor, ...) ========
    Parallax's polygon models reach draw_tmap through the 3D lib's clipper: a convex polygon in canvas

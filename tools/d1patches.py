@@ -116,6 +116,23 @@ PATCHES = [
     ('MAIN/PLAYSAVE.C', '\tfor (i=0; i<CONTROL_MAX_TYPES; i++ )\t{\n\t\tm[i].type = NM_TYPE_MENU; m[i].text = CONTROL_TEXT(i);\n\t}\n\tm[0].text = TXT_CONTROL_KEYBOARD;\n\n\tcontrol_choice = Config_control_type;\t\t\t\t// Assume keyboard\n\n\tcontrol_choice = newmenu_do1( NULL, TXT_CHOOSE_INPUT, CONTROL_MAX_TYPES, m, NULL, control_choice );\n\n\tif ( control_choice < 0 )\n\t\treturn 0;\n\n\tfor (i=0;i<CONTROL_MAX_TYPES; i++ )\n\t\tfor (j=0;j<MAX_CONTROLS; j++ )\n\t\t\tkconfig_settings[i][j] = default_kconfig_settings[i][j];\n\tkc_set_controls();\n\n\tConfig_control_type = control_choice;\n', "\t{\t/* qp: keyboard only, joystick, mouse (the types this port has) */\n\t\tstatic int qp_t[3] = { CONTROL_NONE, CONTROL_JOYSTICK, CONTROL_MOUSE };\n\t\tfor (i=0; i<3; i++ )\t{ m[i].type = NM_TYPE_MENU; m[i].text = CONTROL_TEXT(qp_t[i]); }\n\t\tm[0].text = TXT_CONTROL_KEYBOARD;\n\t\tcontrol_choice = Config_control_type == CONTROL_NONE ? 0 : (Config_control_type == CONTROL_MOUSE || Config_control_type == CONTROL_CYBERMAN) ? 2 : 1;\n\t\tcontrol_choice = newmenu_do1( NULL, TXT_CHOOSE_INPUT, 3, m, NULL, control_choice );\n\t\tif ( control_choice < 0 )\n\t\t\treturn 0;\n\t\tcontrol_choice = qp_t[control_choice];\n\t}\n\n\tfor (i=0;i<CONTROL_MAX_TYPES; i++ )\n\t\tfor (j=0;j<MAX_CONTROLS; j++ )\n\t\t\tkconfig_settings[i][j] = default_kconfig_settings[i][j];\n\tConfig_control_type = control_choice;\t/* qp: set before kc_set_controls (Parallax set it after, so a new pilot's\n\t\t\t\t\t\t   mouse or joystick stayed unbound until Controls / customize above ran kc_set_controls again) */\n\tkc_set_controls();\n", 1),
     # ---- portal clears drawn on the NV1 before the walls (into the canvas they lay over the 3D) ----
     ('MAIN/RENDER.C', 'gr_rect(render_windows[i].left, render_windows[i].top, render_windows[i].right, render_windows[i].bot);', '{ void qp_portal_clear(int l, int t, int r, int b); qp_portal_clear(render_windows[i].left, render_windows[i].top, render_windows[i].right, render_windows[i].bot); }\t/* qp: on the NV1 under the walls, not over them in the 2D layer */', 1),
+    # GAME.C show_boxed_message ("Prepare for Descent..." while a level loads, "Pause", ...): DOS drew it
+    # on the VGA screen, so it showed at once; a level load never waits for a key, so it never reached the
+    # NV1. qp_show_now (qpnv.c) presents the 2D screen as soon as the box is drawn.
+    ('MAIN/GAME.C', '\tgr_ustring( 0x8000, y, msg );\n\n}', '\tgr_ustring( 0x8000, y, msg );\n\tqp_show_now();\t/* qp: on screen at once, as on DOS */\n\n}', 1),
+    # STATE.C save thumbnails: render_frame(0) draws on the NV1, not into the 100x50 canvas, so saves got
+    # black squares with junk. The view is taken from the screen as the save menu opens (qp_thumb_grab,
+    # time already stopped) and copied into the canvas after render_frame(0), which still runs (it marks
+    # segments visited for the automap); its NV1 work is dropped (qpnv.c qp_thumb_put).
+    ('MAIN/STATE.C', '\tstop_time();\n\n\tif (!state_get_save_file(filename,desc,0))',
+     '\tstop_time();\n\tqp_thumb_grab();\t/* qp: the view for the thumbnail, before the menu covers it */\n\n\tif (!state_get_save_file(filename,desc,0))', 1),
+    ('MAIN/STATE.C', '\t\t\trender_frame(0);\n\t\t}\n\t\tfwrite( cnv->cv_bitmap.bm_data',
+     '\t\t\trender_frame(0);\n\t\t\tqp_thumb_put(cnv->cv_bitmap.bm_data);\t/* qp: the picture (render_frame drew on the NV1) */\n\t\t}\n\t\tfwrite( cnv->cv_bitmap.bm_data', 1),
+    # 2D/CANVAS.C gr_show_canvas: on DOS it moved the display start (mode X / VESA page flip) and did
+    # nothing for linear screens. Every screen is linear here, so the canvas shown is noted for the
+    # presenter (qpplat.c qp_show_screen): the automap's two 320x400 pages (rows 0 and 401) flip again.
+    ('2D/CANVAS.C', '\t\tgr_vesa_setstart( canv->cv_bitmap.bm_x, canv->cv_bitmap.bm_y );\n',
+     '\t\tgr_vesa_setstart( canv->cv_bitmap.bm_x, canv->cv_bitmap.bm_y );\n\telse\n\t\tqp_show_screen( canv->cv_bitmap.bm_data );\t/* qp: the page on show */\n', 1),
 ]
 
 RLE_DECODE_C = '''int gr_rle_decode_asm( ubyte * src, ubyte * dest )
