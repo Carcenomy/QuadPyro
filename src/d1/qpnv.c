@@ -129,6 +129,7 @@ static void nv_open(void)
 	if (FindArg("-nvnosprite")) qp_spr_off = 1;
 	if (FindArg("-nvobjflat")) qp_obj_on = 0;
 	if (FindArg("-nvflatwalls")) qp_face_curves = 0;	/* no curved mine sides */
+	if (FindArg("-nvflattris")) { extern int qp_face_tri_curves; qp_face_tri_curves = 0; }	/* triangulated sides as Parallax's two flat triangles */
 	if (FindArg("-nvobjslow")) qp_obj_fast = 0;
 	if (FindArg("-nvslowgrid")) qp_face_fastgrid = 0;
 	if (FindArg("-nvfaceprof")) qp_face_prof = 1;

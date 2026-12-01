@@ -26,6 +26,8 @@
 #include "3d.h"
 #include "rle.h"
 #include "segment.h"
+#include "object.h"	/* Viewer (curved triangulated sides) */
+#include "lighting.h"	/* MAX_LIGHT, Dynamic_light */
 extern int Current_level_num, Highest_vertex_index;	/* GAMESEQ.C, GAMESEG.C */
 #pragma pack(push, 8)
 #include "../nvdev.h"
@@ -221,15 +223,23 @@ static void set_clip(int x0, int y0, int x1, int y1)
 
 /* where the current canvas lands on the game screen (320x200 px): a canvas inside the screen buffer
    by its address; an off-screen render buffer (cockpit, letterbox / death view) by its sub-canvas
-   position, which is where GAME.C copies it (gr_bm_ubitblt to bm_x, bm_y; the cockpit's
-   gr_ibitblt copies the whole buffer at 0,0, where its sub-canvas sits) */
+   position, which is where GAME.C copies it (gr_bm_ubitblt to bm_x, bm_y). The cockpits' gr_ibitblt
+   copies the buffer from its 0,0 onto the hole, whose top left is the hole's (minx, miny) on screen
+   (init_cockpit, d1patches.py: qp_cockpit_hole). The full cockpit's hole starts at 0,0; the rear view
+   cockpit's lower down, where the 3D was drawn at 0,0 (the top half), the hole showing old buffers. */
+extern grs_canvas VR_render_sub_buffer[2];	/* GAME.C */
+static int hole_x, hole_y;
+void qp_cockpit_hole(int x, int y) { hole_x = x; hole_y = y; }
 void qp_canvas_origin_of(grs_canvas *cv, int *ox, int *oy)
 {
 	unsigned char *base = qp_screen_base();
 	grs_bitmap *b = &cv->cv_bitmap;
 	int off = (int)(b->bm_data - base);
 	if (base && off >= 0 && off < qp_screen_w * qp_screen_h && b->bm_rowsize == qp_screen_w) { *ox = off % qp_screen_w; *oy = off / qp_screen_w; }
-	else { *ox = b->bm_x; *oy = b->bm_y; }
+	else {
+		*ox = b->bm_x; *oy = b->bm_y;
+		if (b->bm_data == VR_render_sub_buffer[0].cv_bitmap.bm_data) { *ox += hole_x; *oy += hole_y; }	/* through gr_ibitblt */
+	}
 }
 void qp_canvas_origin(int *ox, int *oy) { qp_canvas_origin_of(grd_curcanv, ox, oy); }
 
@@ -1041,6 +1051,73 @@ static void emit(const v3 *c, double s0, double s1, double t0, double t1, int de
 	}
 }
 
+/* ---- curved triangulated sides. A side whose corners are not in one plane is two triangles in
+   Parallax's mine (SIDE_IS_TRI_02 / TRI_13; GAMESEG.C), unless render_side detriangulates it for this
+   view; those came here as triangles and stayed flat, so a round room (L7's sphere) was half curved
+   (its planar or detriangulated sides) and half flat. When the side curves (curved_M) and render_side
+   is about to draw both its triangles, the first call draws the whole side as its curved quad and the
+   second is skipped. Which triangles render_side draws is unchanged: the second's test is Parallax's own
+   (the same fixed-point sums, read only). The missing corner is lit as render_face lights it. ---- */
+extern vms_vector Viewer_eye;	/* RENDER.C */
+extern fix flash_scale, Face_reflectivity;	/* RENDER.C */
+extern g3s_point Segment_points[];	/* RENDER.C */
+extern fix Dynamic_light[];	/* LIGHTING.C */
+extern int Fuelcen_control_center_destroyed;	/* FUELCEN.C */
+extern object *Viewer;
+fix compute_headlight_light(vms_vector *point, fix face_light);	/* LIGHTING.C */
+static int tri_skip = -1;	/* seg * 6 + side whose second triangle is already drawn */
+long qp_face_tri_curved;	/* whole run: triangulated sides drawn as one curved quad */
+int qp_face_tri_curves = 1;	/* -nvflattris: 0 */
+static int tri_pair_curved(int seg, int sdn, const g3s_uvl *uvl_lit, int tmap1, int tmap2, grs_bitmap *bm)
+{
+	segment *sp = &Segments[seg];
+	side *sd = &sp->sides[sdn];
+	int t13 = sd->type == SIDE_IS_TRI_13, miss = t13 ? 0 : 3, k, v[4];
+	vms_vector tvec, *n2 = &sd->normals[t13 ? 0 : 1];	/* the second triangle's normal */
+	const fface *f;
+	v3 c[4];
+	fix l[4];
+	if (sd->type != SIDE_IS_TRI_02 && !t13) return 0;
+	vm_vec_normalized_dir(&tvec, &Viewer_eye, &Vertices[sp->verts[Side_to_verts[sdn][t13 ? 1 : 0]]]);	/* as render_side */
+	if (vm_vec_dot(&tvec, n2) < 0) return 0;	/* render_side won't draw the second: leave it as it is */
+	for (k = 0; k < 4; k++) v[k] = sp->verts[Side_to_verts[sdn][k]];
+	for (k = 0; k < 3; k++) l[t13 ? k + 1 : k] = uvl_lit[k].l;	/* the first triangle: TRI_02 0,1,2; TRI_13 1,2,3 */
+	{	/* the missing corner, lit as render_face lights the second triangle's */
+		fix face_light = fixmul(-vm_vec_dot(&Viewer->orient.fvec, n2), Face_reflectivity), lm = sd->uvls[miss].l;
+		if (Fuelcen_control_center_destroyed) lm = fixmul(flash_scale, lm);
+		lm += Dynamic_light[v[miss]];
+		lm += compute_headlight_light(&Segment_points[v[miss]].p3_vec, face_light);
+		if (lm > MAX_LIGHT) lm = MAX_LIGHT;
+		l[miss] = lm;
+	}
+	f = face_get((seg * 6 + sdn) * 3, 4, (const g3s_uvl *)sd->uvls, tmap1, tmap2, bm);	/* the quad's slot */
+	if (!f) return 0;
+	view_setup(Window_clip_left, Window_clip_top, Window_clip_right, Window_clip_bot);
+	for (k = 0; k < 4; k++) {
+		g3s_point *pt = &Segment_points[v[k]];
+		fix lk = l[k];
+		if (lk < 0) lk = 0;
+		if (lk > 0xffff) lk = 0xffff;
+		K[k] = lk * 32.0;
+		c[k].x = pt->x / 65536.0; c[k].y = pt->y / 65536.0; c[k].z = pt->z / 65536.0;
+	}
+	if (!curved_M(seg, sdn, c)) return 0;	/* flat enough: Parallax's two triangles */
+	if (clear_req) {
+		int W = nvd_width(), H = nvd_height();
+		set_clip(0, 0, W, H);
+		nvd_rect(0, 0, W, clr[1], 0);
+		nvd_rect(0, clr[3], W, H, 0);
+		nvd_rect(0, clr[1], clr[0], clr[3], 0);
+		nvd_rect(clr[2], clr[1], W, clr[3], 0);
+		clear_req = 0;
+	}
+	F = f;
+	emit(c, 0, 1, 0, 1, 0);
+	qp_face_total++; qp_face_tri_curved++;
+	tri_skip = seg * 6 + sdn;
+	return 1;
+}
+
 /* slot: 0 = the side as one quad, 1 / 2 = its first / second triangle */
 int qp_face(int seg, int side, int slot, int nv, g3s_point **pl, const g3s_uvl *uvl_static, const g3s_uvl *uvl_lit,
 	int tmap1, int tmap2, grs_bitmap *bm)
@@ -1053,6 +1130,15 @@ int qp_face(int seg, int side, int slot, int nv, g3s_point **pl, const g3s_uvl *
 	if (!qp_face_on || (nv != 3 && nv != 4) || seg < 0 || seg >= MAX_SEG) return 0;
 	if (!Faces) Faces = (fface *)qp_alloc(MAX_SEG * 18 * sizeof(fface));
 	palette_check();
+	{	/* curved triangulated sides (above) */
+		int skip = slot == 2 && tri_skip == seg * 6 + side;
+		tri_skip = -1;
+		if (skip) return 1;	/* drawn with the first triangle */
+		if (slot == 1 && nv == 3 && qp_face_curves && qp_face_tri_curves && !qp_face_occ && tri_pair_curved(seg, side, uvl_lit, tmap1, tmap2, bm)) {
+			qp_face_cyc += nvd_rdtsc() - t0;
+			return 1;
+		}
+	}
 	f = face_get((seg * 6 + side) * 3 + slot, nv, uvl_static, tmap1, tmap2, bm);	/* uvl_static's u,v = uvl_lit's (render_face copies them) */
 	if (!f) return 0;
 	view_setup(Window_clip_left, Window_clip_top, Window_clip_right, Window_clip_bot);	/* RENDER.C: this segment's portal window, as NTMAP.C clipped to */

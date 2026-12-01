@@ -83,6 +83,7 @@ Picture (the NV1 renderer):
   -nvcurvedeg A           mine sides that turn less than A degrees
                           from panel to panel are drawn curved (30)
   -nvflatwalls            no curved mine sides
+  -nvflattris             curve only planar sides (non-planar ones stay as two flat triangles)
   -nvflatterrain          exit sequence: terrain flat, as Parallax drew it
   -nvnosow                models as Parallax drew them (no DESCENT.SOW)
   -nvmodelflat [N|all]    models under N px (24) drawn flat-shaded
